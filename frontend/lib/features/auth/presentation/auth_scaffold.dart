@@ -37,7 +37,7 @@ class AuthScaffold extends StatelessWidget {
                       width: 76,
                       height: 76,
                       decoration: const BoxDecoration(
-                        color: AppColors.pitchGreen,
+                        color: AppColors.brandDark,
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.sports_cricket, size: 40, color: Colors.white),

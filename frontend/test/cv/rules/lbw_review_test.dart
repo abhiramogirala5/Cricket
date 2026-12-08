@@ -4,6 +4,7 @@ import 'package:gully_umpire/cv/geometry/point2d.dart';
 import 'package:gully_umpire/cv/geometry/polygon.dart';
 import 'package:gully_umpire/cv/rules/lbw_review.dart';
 import 'package:gully_umpire/cv/tracking/ball_track_point.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
 
 final Polygon stumps = Polygon.fromBox(BoundingBox.fromLTRB(0.477, 0.42, 0.523, 0.56));
 
@@ -69,6 +70,20 @@ void main() {
       expect(result.impactInLine, isFalse);
       expect(result.projectedHitPoint, isNull);
       expect(result.confidence, lbwMaxConfidence);
+    });
+
+    test('a ball pitching outside leg stump for a right-hander is not out under Law 36', () {
+      final LbwAssessment result = assessLbw(
+        preImpact: straightPath(0.5),
+        wicketTarget: stumps,
+        wicketConfidence: 0.9,
+        trackingConfidence: 0.9,
+        bouncePoint: const Point2D(0.56, 0.78),
+        battingHand: BattingHand.right,
+      );
+      expect(result.result, LbwResult.likelyMissing);
+      expect(result.pitchedOutsideLeg, isTrue);
+      expect(result.reason, contains('outside leg'));
     });
 
     test('confidence follows the weaker of wicket and tracking confidence', () {

@@ -46,6 +46,8 @@ class UmpireSuggestionCard extends StatelessWidget {
     required this.onApply,
     required this.onDismiss,
     this.onReplay,
+    this.onConfirmLegal,
+    this.onRecordWicket,
   });
 
   final DeliveryAnalysis analysis;
@@ -55,10 +57,63 @@ class UmpireSuggestionCard extends StatelessWidget {
   /// Opens the replay of this ball (only offered when the camera kept one).
   final VoidCallback? onReplay;
 
+  /// Quick one-tap confirmation for a legal dot ball when no infringement was called.
+  final VoidCallback? onConfirmLegal;
+
+  /// Quick one-tap wicket dialog trigger when AI sees a wicket hit or likely LBW.
+  final VoidCallback? onRecordWicket;
+
+  static ({String label, Color fg, Color bg}) _headlineFor(List<DeliveryDecision> decisions) {
+    bool wide = false;
+    bool noBall = false;
+    bool bowled = false;
+    bool lbw = false;
+    bool edge = false;
+    for (final DeliveryDecision d in decisions) {
+      if (d.isInconclusive) continue;
+      if (d.type == DeliveryDecisionType.wicketHit && d.automatedResult == 'LIKELY_HIT') {
+        bowled = true;
+      } else if (d.type == DeliveryDecisionType.noBallHeight && d.automatedResult == 'NO_BALL') {
+        noBall = true;
+      } else if (d.type == DeliveryDecisionType.wide && d.automatedResult == 'WIDE') {
+        wide = true;
+      } else if (d.type == DeliveryDecisionType.lbw && d.automatedResult == 'LIKELY_HITTING') {
+        lbw = true;
+      } else if (d.type == DeliveryDecisionType.edge && d.automatedResult == 'EDGE_LIKELY') {
+        edge = true;
+      }
+    }
+    if (noBall) {
+      return (label: 'NO-BALL', fg: AppColors.ballRed, bg: AppColors.ballRed.withValues(alpha: 0.12));
+    }
+    if (wide) {
+      return (label: 'WIDE BALL', fg: AppColors.creaseAmberInk, bg: AppColors.creaseAmberTint);
+    }
+    if (bowled) {
+      return (label: 'WICKET HIT', fg: AppColors.ballRed, bg: AppColors.ballRed.withValues(alpha: 0.12));
+    }
+    if (lbw) {
+      return (label: 'LBW: HITTING', fg: AppColors.creaseAmberInk, bg: AppColors.creaseAmberTint);
+    }
+    if (edge) {
+      return (label: 'EDGE DETECTED', fg: AppColors.skyBlueInk, bg: AppColors.skyBlueInk.withValues(alpha: 0.12));
+    }
+    return (label: 'LEGAL BALL', fg: AppColors.pitchGreenDark, bg: AppColors.grassTint);
+  }
+
   @override
   Widget build(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     final speed = analysis.speed;
+    final headline = _headlineFor(analysis.decisions);
+    final bool hasInfringement = analysis.decisions.any((DeliveryDecision d) => extraFor(d) != null);
+    final bool hasOutShout = analysis.decisions.any(
+      (DeliveryDecision d) =>
+          !d.isInconclusive &&
+          ((d.type == DeliveryDecisionType.wicketHit && d.automatedResult == 'LIKELY_HIT') ||
+              (d.type == DeliveryDecisionType.lbw && d.automatedResult == 'LIKELY_HITTING')),
+    );
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
@@ -71,17 +126,25 @@ class UmpireSuggestionCard extends StatelessWidget {
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
-                    'Umpire assistant',
+                    'Umpire verdict',
                     style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),
-                if (analysis.isMock) const SimulationBadge(),
+                StatusChip(
+                  label: headline.label,
+                  foreground: headline.fg,
+                  background: headline.bg,
+                ),
+                if (analysis.isMock) ...<Widget>[
+                  const SizedBox(width: AppSpacing.xs),
+                  const SimulationBadge(),
+                ],
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
             if (analysis.decisions.isEmpty)
               Text(
-                'No suggestion for this ball. You make the call.',
+                'No infringement detected. Tap 0 or run count below to score.',
                 style: text.bodyMedium,
               ),
             for (final DeliveryDecision decision in analysis.decisions) ...<Widget>[
@@ -96,6 +159,27 @@ class UmpireSuggestionCard extends StatelessWidget {
             for (final String note in analysis.notes)
               Text(note, style: text.bodySmall?.copyWith(color: AppColors.inkMuted)),
             const SizedBox(height: AppSpacing.sm),
+            if (!hasInfringement && (onConfirmLegal != null || (hasOutShout && onRecordWicket != null))) ...<Widget>[
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
+                children: <Widget>[
+                  if (hasOutShout && onRecordWicket != null)
+                    FilledButton.icon(
+                      onPressed: onRecordWicket,
+                      icon: const Icon(Icons.sports_cricket, size: 18),
+                      label: const Text('Record Out'),
+                    ),
+                  if (onConfirmLegal != null)
+                    OutlinedButton.icon(
+                      onPressed: onConfirmLegal,
+                      icon: const Icon(Icons.check_circle_outline, size: 18),
+                      label: const Text('Confirm Dot (0)'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
             if (onReplay != null)
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),

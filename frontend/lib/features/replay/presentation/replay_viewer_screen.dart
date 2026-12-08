@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:gully_umpire/app/router/routes.dart';
 import 'package:gully_umpire/app/theme/app_colors.dart';
 import 'package:gully_umpire/app/theme/app_spacing.dart';
 import 'package:gully_umpire/core/di/data_providers.dart';
@@ -235,7 +237,13 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
         title: 'No replay',
         message: _problem,
         actionLabel: 'Go back',
-        onAction: () => Navigator.of(context).maybePop(),
+        onAction: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go(Routes.home);
+          }
+        },
       );
     }
     if (reader == null) {

@@ -54,6 +54,7 @@ final class MatchRules extends Equatable {
     bool? fullTossAboveWaistIsNoBall,
     bool? bouncedAboveShoulderIsNoBall,
     int? maxBouncersPerOver,
+    bool clearMaxBouncers = false,
     double? lateralReachMultiplier,
   }) =>
       MatchRules(
@@ -66,7 +67,8 @@ final class MatchRules extends Equatable {
         fullTossAboveWaistIsNoBall: fullTossAboveWaistIsNoBall ?? this.fullTossAboveWaistIsNoBall,
         bouncedAboveShoulderIsNoBall:
             bouncedAboveShoulderIsNoBall ?? this.bouncedAboveShoulderIsNoBall,
-        maxBouncersPerOver: maxBouncersPerOver ?? this.maxBouncersPerOver,
+        maxBouncersPerOver:
+            clearMaxBouncers ? null : (maxBouncersPerOver ?? this.maxBouncersPerOver),
         lateralReachMultiplier: lateralReachMultiplier ?? this.lateralReachMultiplier,
       );
 

@@ -7,6 +7,7 @@ import 'package:gully_umpire/app/theme/app_spacing.dart';
 import 'package:gully_umpire/core/di/live_providers.dart';
 import 'package:gully_umpire/core/widgets/message_banner.dart';
 import 'package:gully_umpire/core/widgets/status_chip.dart';
+import 'package:gully_umpire/cv/geometry/polygon.dart';
 import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/cv/live/live_session.dart';
 import 'package:gully_umpire/cv/live/live_tracker.dart';
@@ -286,6 +287,10 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
     _disarmDelivery();
     _markingStumps = true;
     await _controller.stop();
+    if (!mounted) {
+      _markingStumps = false;
+      return;
+    }
     try {
       await widget.onMarkStumps();
     } finally {
@@ -318,7 +323,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
       children: <Widget>[
         Row(
           children: <Widget>[
-            const Icon(Icons.videocam_outlined, color: AppColors.pitchGreen),
+            const Icon(Icons.videocam_outlined, color: AppColors.brandPrimary),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Text(
@@ -385,10 +390,18 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
     final ZoomAdvice advice = status.zoom;
     final String? problem = _controller.problem;
     return <Widget>[
+      const SizedBox(height: AppSpacing.sm),
+      _deliveryArmingControls(context, status),
+      const SizedBox(height: AppSpacing.xs),
+      Text(
+        _hint(status),
+        style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
+      ),
       if (_expanded) ...<Widget>[
         const SizedBox(height: AppSpacing.sm),
         CameraPreviewBox(
           source: _controller.source,
+          maxHeight: 220,
           currentZoom: _controller.zoom,
           onZoomSelected: (double z) async {
             await _controller.setZoom(z);
@@ -400,21 +413,20 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
               painter: LiveOverlayPainter(
                 candidates: status.candidates,
                 trail: status.trail,
-                wicket: widget.inputs.wicket,
+                wicket: (status.isSpatialAnchorLocked &&
+                        status.lockedWicketCorners != null &&
+                        status.lockedWicketCorners!.length >= 3)
+                    ? Polygon(status.lockedWicketCorners!)
+                    : widget.inputs.wicket,
               ),
             ),
           ),
         ),
       ],
-      const SizedBox(height: AppSpacing.md),
-      _deliveryArmingControls(context, status),
-      const SizedBox(height: AppSpacing.sm),
-      Text(
-        _hint(status),
-        style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
-      ),
-      if (speed.isNotEmpty)
+      if (speed.isNotEmpty) ...<Widget>[
+        const SizedBox(height: AppSpacing.xs),
         Text(speed, style: text.bodySmall?.copyWith(color: AppColors.inkMuted)),
+      ],
       if (isStruggling(
         fps: status.fps,
         latencyMs: status.latencyMs,
@@ -601,7 +613,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
                     style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8),
                   ),
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.pitchGreen,
+                    backgroundColor: AppColors.brandPrimary,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
@@ -611,7 +623,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
             ),
             const SizedBox(width: AppSpacing.xs),
             PopupMenuButton<int>(
-              icon: const Icon(Icons.timer_outlined, color: AppColors.pitchGreen),
+              icon: const Icon(Icons.timer_outlined, color: AppColors.brandPrimary),
               tooltip: 'Delivery timeout (${_deliveryTimeoutSeconds}s)',
               initialValue: _deliveryTimeoutSeconds,
               onSelected: (int sec) {
@@ -634,7 +646,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: <Widget>[
-            const Icon(Icons.all_inclusive, size: 16, color: AppColors.pitchGreen),
+            const Icon(Icons.all_inclusive, size: 16, color: AppColors.brandPrimary),
             const SizedBox(width: 4),
             const Text(
               'Continuous auto-arm mode',
@@ -643,7 +655,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
             const SizedBox(width: 8),
             Switch.adaptive(
               value: _continuousMode,
-              activeColor: AppColors.pitchGreen,
+              activeTrackColor: AppColors.brandPrimary,
               onChanged: _controller.isRunning ? _toggleContinuousMode : null,
             ),
           ],

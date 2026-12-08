@@ -7,6 +7,7 @@ import 'package:gully_umpire/cv/geometry/point2d.dart';
 import 'package:gully_umpire/cv/geometry/polygon.dart';
 import 'package:gully_umpire/cv/tracking/ball_track_point.dart';
 import 'package:gully_umpire/cv/util/math_utils.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
 
 /// Result of an LBW check (spec §9 `LbwAssessment`).
 ///
@@ -29,6 +30,9 @@ final class LbwAssessment extends Equatable {
     required this.result,
     required this.confidence,
     this.impactInLine,
+    this.pitchedOutsideLeg,
+    this.impactPoint,
+    this.bouncePoint,
     this.projectedHitPoint,
     this.coneHalfAngleDegrees = 0,
     this.uncertaintyRays = const <Ray2D>[],
@@ -41,6 +45,9 @@ final class LbwAssessment extends Equatable {
       : result = LbwResult.inconclusive,
         confidence = 0,
         impactInLine = null,
+        pitchedOutsideLeg = null,
+        impactPoint = null,
+        bouncePoint = null,
         projectedHitPoint = null,
         coneHalfAngleDegrees = 0,
         uncertaintyRays = const <Ray2D>[],
@@ -53,6 +60,15 @@ final class LbwAssessment extends Equatable {
 
   /// Whether the point of impact is in line with the wicket sideways.
   final bool? impactInLine;
+
+  /// Whether the ball pitched outside leg stump (automatic not-out under Law 36).
+  final bool? pitchedOutsideLeg;
+
+  /// Impact location in normalised image coordinates.
+  final Point2D? impactPoint;
+
+  /// Pitching/bounce location in normalised image coordinates, when known.
+  final Point2D? bouncePoint;
 
   /// Where the central projected path first touches the wicket target (image space).
   final Point2D? projectedHitPoint;
@@ -73,6 +89,9 @@ final class LbwAssessment extends Equatable {
         result,
         confidence,
         impactInLine,
+        pitchedOutsideLeg,
+        impactPoint,
+        bouncePoint,
         projectedHitPoint,
         coneHalfAngleDegrees,
         uncertaintyRays,
@@ -106,6 +125,8 @@ LbwAssessment assessLbw({
   required double wicketConfidence,
   required double trackingConfidence,
   double maxProjectionDistance = 1.0,
+  Point2D? bouncePoint,
+  BattingHand battingHand = BattingHand.unknown,
 }) {
   if (!wicketTarget.isValid) {
     return const LbwAssessment.inconclusive('The wicket is not visible.');
@@ -175,12 +196,26 @@ LbwAssessment assessLbw({
   final double margin = bounds.width * 0.25;
   final bool inLine = impact.x >= bounds.left - margin && impact.x <= bounds.right + margin;
 
+  bool? pitchedOutsideLeg;
+  if (bouncePoint != null && battingHand != BattingHand.unknown) {
+    // From behind the bowler's end: right-hander leg side is +x (right of wicket), left-hander is -x.
+    final double legMargin = bounds.width * 0.25;
+    pitchedOutsideLeg = battingHand == BattingHand.right
+        ? bouncePoint.x > bounds.right + legMargin
+        : bouncePoint.x < bounds.left - legMargin;
+  }
+
   final double base = math.min(wicketConfidence, trackingConfidence);
   final double conePenalty = clamp01(radToDeg(halfAngle) / 20) * 0.3;
 
   LbwResult result;
   double confidence;
-  if (hitting == rays.length) {
+  String? reason;
+  if (pitchedOutsideLeg == true) {
+    result = LbwResult.likelyMissing;
+    confidence = base * (1 - conePenalty);
+    reason = 'Pitched outside leg stump (not out under Law 36).';
+  } else if (hitting == rays.length) {
     result = LbwResult.likelyHitting;
     confidence = base * (1 - conePenalty);
   } else if (hitting == 0) {
@@ -195,9 +230,13 @@ LbwAssessment assessLbw({
     result: result,
     confidence: clampDouble(confidence, 0, lbwMaxConfidence),
     impactInLine: inLine,
+    pitchedOutsideLeg: pitchedOutsideLeg,
+    impactPoint: impact,
+    bouncePoint: bouncePoint,
     projectedHitPoint: hitPoint,
     coneHalfAngleDegrees: radToDeg(halfAngle),
     uncertaintyRays: rays,
     raysHitting: hitting,
+    reason: reason,
   );
 }

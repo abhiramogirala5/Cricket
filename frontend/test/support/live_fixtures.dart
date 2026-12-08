@@ -172,12 +172,15 @@ final class FakeLiveSession implements LiveSessionPort {
     double? targetDistanceFeet,
     double zoom = 1.0,
     bool isCentroid = false,
+    Point2D? batterGroundPoint,
+    double? batterHeightNorm,
+    bool inferFamily = false,
   }) {
     return OpticalWicketResult(
       corners: smartWicketCorners(
         family: family,
-        centerX: searchCenter?.x ?? 0.50,
-        groundY: searchCenter?.y ?? 0.65,
+        centerX: searchCenter?.x ?? batterGroundPoint?.x ?? 0.50,
+        groundY: searchCenter?.y ?? batterGroundPoint?.y ?? 0.65,
         targetDistanceFeet: targetDistanceFeet,
         zoom: zoom,
         isCentroid: isCentroid,

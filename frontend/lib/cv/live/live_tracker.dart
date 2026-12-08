@@ -410,7 +410,26 @@ final class LiveTracker {
     if (_armedAtMs > 0 && first.timestampMs < _armedAtMs) {
       return false;
     }
-    if (!(first.diameter > 0) || last.diameter / first.diameter > config.maxShrinkRatio) {
+    if (!(first.diameter > 0)) {
+      return false;
+    }
+    // The ball flies away from the camera before reaching the batter (apparent diameter shrinks),
+    // even if a batted shot afterwards returns toward the camera. Compare against the median of
+    // the initial detections so one blurred release frame does not skew the shrink ratio.
+    final double startDiameter;
+    if (observations.length >= 3 && observations[1].diameter > 0 && observations[2].diameter > 0) {
+      final List<double> init = <double>[first.diameter, observations[1].diameter, observations[2].diameter]..sort();
+      startDiameter = init[1];
+    } else {
+      startDiameter = first.diameter;
+    }
+    double minPostReleaseDiameter = startDiameter;
+    for (int i = 2; i < observations.length; i++) {
+      if (observations[i].diameter > 0 && observations[i].diameter < minPostReleaseDiameter) {
+        minPostReleaseDiameter = observations[i].diameter;
+      }
+    }
+    if (minPostReleaseDiameter / startDiameter > config.maxShrinkRatio) {
       return false;
     }
     // Reject close-up hand, arm, or body blobs that exceed the maximum ball size.
@@ -453,10 +472,12 @@ final class LiveTracker {
       return false;
     }
     // Reject physiological hand shake & tremor: handheld tremor oscillates back and forth
-    // horizontally, whereas a bowled ball travels unidirectionally towards the wickets.
+    // horizontally from the start, whereas a bowled ball travels unidirectionally toward the
+    // batter before any bat/pad deflection.
     int horizontalReversals = 0;
     double lastDx = 0;
-    for (int i = 1; i < observations.length; i++) {
+    final int checkLimit = math.min(observations.length, 8);
+    for (int i = 1; i < checkLimit; i++) {
       final double dx = observations[i].x - observations[i - 1].x;
       if (dx.abs() > 0.003) {
         if (lastDx != 0 && (dx > 0) != (lastDx > 0)) {

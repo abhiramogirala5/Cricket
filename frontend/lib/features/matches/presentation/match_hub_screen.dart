@@ -20,6 +20,7 @@ import 'package:gully_umpire/cv/scene/scan_readiness.dart';
 import 'package:gully_umpire/domain/aggregates/match_bundle.dart';
 import 'package:gully_umpire/domain/models/models.dart';
 import 'package:gully_umpire/domain/scoring/match_result.dart';
+import 'package:gully_umpire/domain/setup/toss_rules.dart';
 import 'package:gully_umpire/features/matches/match_flow.dart';
 import 'package:gully_umpire/features/matches/match_presentation.dart';
 
@@ -201,7 +202,23 @@ class _MatchHubScreenState extends ConsumerState<MatchHubScreen> {
             bundle: data,
             busy: _busy,
             onStep: (MatchStep step) => _perform(data, step),
-            onSkipScan: () => context.push(Routes.toss(widget.matchId)),
+            onSkipScan: () {
+              final Toss? toss = data.toss;
+              final String? batting = toss == null ? null : battingFirstTeamId(toss, data.match);
+              if (batting == null) {
+                context.push(Routes.toss(widget.matchId));
+                return;
+              }
+              _perform(
+                data,
+                MatchStep(
+                  kind: MatchStepKind.startFirstInnings,
+                  label: 'Start first innings',
+                  hint: '${data.teamName(batting)} bat first.',
+                  battingTeamId: batting,
+                ),
+              );
+            },
             onEditToss: () => context.push(Routes.toss(widget.matchId)),
             onScorecard: () => context.push(Routes.scorecard(widget.matchId)),
           );
@@ -275,6 +292,19 @@ class _HubContent extends ConsumerWidget {
         const SizedBox(height: AppSpacing.lg),
         _ScoreCard(bundle: bundle),
         const SizedBox(height: AppSpacing.lg),
+        if (bundle.innings.isEmpty && !match.isFinished) ...<Widget>[
+          _SetupFlowStepper(
+            tossDone: bundle.toss != null && battingFirstTeamId(bundle.toss!, match) != null,
+            stumpsDone: bundle.activeWicket != null || bundle.latestScan != null,
+            scanAvailable: engine.isAvailable,
+            markByHand: engine.mode == CvMode.live,
+            onTossTap: busy ? null : onEditToss,
+            onStumpsTap: (busy || !engine.isAvailable)
+                ? null
+                : () => context.push(Routes.autoScan(match.id)),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         if (!match.isFinished || bundle.innings.isNotEmpty) ...<Widget>[
           Text(step.hint, style: text.bodyMedium?.copyWith(color: AppColors.inkMuted)),
           const SizedBox(height: AppSpacing.sm),
@@ -308,7 +338,7 @@ class _HubContent extends ConsumerWidget {
         _AssistantCard(
           bundle: bundle,
           engine: engine,
-          onMark: engine.mode == CvMode.live && !match.isFinished
+          onMark: engine.isAvailable && !match.isFinished
               ? () => context.push(Routes.autoScan(match.id))
               : null,
         ),
@@ -409,7 +439,7 @@ class _AssistantCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Icon(Icons.sports, color: AppColors.pitchGreen),
+                const Icon(Icons.sports, color: AppColors.brandPrimary),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(child: Text(message, style: text.bodyMedium)),
                 if (engine.isSimulated) ...<Widget>[
@@ -418,14 +448,18 @@ class _AssistantCard extends StatelessWidget {
                 ],
               ],
             ),
-            if (onMark != null && wicket != null) ...<Widget>[
+            if (onMark != null) ...<Widget>[
               const SizedBox(height: AppSpacing.sm),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
                   onPressed: onMark,
                   icon: const Icon(Icons.crop_free, size: 18),
-                  label: const Text('Mark the stumps again'),
+                  label: Text(
+                    live
+                        ? (wicket == null ? 'Mark the stumps' : 'Mark the stumps again')
+                        : (wicket == null ? 'Scan the pitch' : 'Scan the pitch again'),
+                  ),
                 ),
               ),
             ],
@@ -495,6 +529,122 @@ class _TossCard extends StatelessWidget {
             const Icon(Icons.monetization_on_outlined, color: AppColors.creaseAmber),
             const SizedBox(width: AppSpacing.md),
             Expanded(child: Text(line, style: Theme.of(context).textTheme.bodyMedium)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SetupFlowStepper extends StatelessWidget {
+  const _SetupFlowStepper({
+    required this.tossDone,
+    required this.stumpsDone,
+    required this.scanAvailable,
+    required this.markByHand,
+    this.onTossTap,
+    this.onStumpsTap,
+  });
+
+  final bool tossDone;
+  final bool stumpsDone;
+  final bool scanAvailable;
+  final bool markByHand;
+  final VoidCallback? onTossTap;
+  final VoidCallback? onStumpsTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final String step2Label = !scanAvailable
+        ? '2. Camera (Off)'
+        : (markByHand ? '2. Mark Stumps' : '2. Scan Pitch');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: _StepPill(
+                label: '1. Toss',
+                done: tossDone,
+                active: !tossDone,
+                onTap: onTossTap,
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 16, color: AppColors.inkMuted),
+            Expanded(
+              child: _StepPill(
+                label: step2Label,
+                done: stumpsDone || !scanAvailable,
+                active: tossDone && scanAvailable && !stumpsDone,
+                onTap: onStumpsTap,
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 16, color: AppColors.inkMuted),
+            Expanded(
+              child: _StepPill(
+                label: '3. Play',
+                done: false,
+                active: tossDone && (!scanAvailable || stumpsDone),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StepPill extends StatelessWidget {
+  const _StepPill({
+    required this.label,
+    required this.done,
+    required this.active,
+    this.onTap,
+  });
+
+  final String label;
+  final bool done;
+  final bool active;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color bg = done
+        ? AppColors.grassTint
+        : (active ? AppColors.brandTint : AppColors.surfaceMuted);
+    final Color fg = done
+        ? AppColors.pitchGreenDark
+        : (active ? AppColors.brandInk : AppColors.inkMuted);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(8),
+          border: active ? Border.all(color: AppColors.brandPrimary.withValues(alpha: 0.45)) : null,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (done) ...<Widget>[
+              Icon(Icons.check_circle, size: 13, color: fg),
+              const SizedBox(width: 3),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ),
           ],
         ),
       ),

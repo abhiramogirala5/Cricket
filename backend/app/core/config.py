@@ -84,6 +84,8 @@ class Settings(BaseSettings):
 
     rate_limit_auth_requests: int = Field(default=10, ge=1, le=10_000)
     rate_limit_auth_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_login_failures_per_account: int = Field(default=5, ge=1, le=1000)
+    rate_limit_login_failure_window_seconds: int = Field(default=300, ge=1, le=3600)
     trusted_proxy: bool = False
 
     max_request_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)

@@ -8,6 +8,7 @@ import 'package:gully_umpire/cv/util/math_utils.dart';
 import 'package:gully_umpire/domain/decisions/decision_status.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision_type.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
 
 /// A wide check with the numbers behind it.
 final class WideAssessment extends Equatable {
@@ -20,6 +21,7 @@ final class WideAssessment extends Equatable {
     required this.batsmanMovedTowardBall,
     required this.wicketConfidence,
     required this.trajectoryConfidence,
+    this.wideSide = 'SYMMETRIC',
   });
 
   final WideResult result;
@@ -27,10 +29,10 @@ final class WideAssessment extends Equatable {
   /// Belief (0..1) that [result] is right; low when the ball was close to the limit.
   final double confidence;
 
-  /// Sideways distance of the ball from the batsman's centre (metres).
+  /// Sideways distance of the ball from the batsman/line reference (metres).
   final double distanceM;
 
-  /// How far the batsman could reach (metres).
+  /// How far the batsman could reach / line limit (metres).
   final double reachM;
 
   /// Signed sideways position of the ball relative to the batsman's centre (+ = image right).
@@ -39,6 +41,9 @@ final class WideAssessment extends Equatable {
   final bool batsmanMovedTowardBall;
   final double wicketConfidence;
   final double trajectoryConfidence;
+
+  /// `OFF_SIDE`, `LEG_SIDE`, or `SYMMETRIC`.
+  final String wideSide;
 
   @override
   List<Object?> get props => <Object?>[
@@ -50,6 +55,7 @@ final class WideAssessment extends Equatable {
         batsmanMovedTowardBall,
         wicketConfidence,
         trajectoryConfidence,
+        wideSide,
       ];
 }
 
@@ -63,6 +69,7 @@ final class HeightNoBallAssessment extends Equatable {
     required this.bounced,
     required this.waistM,
     required this.shoulderM,
+    this.bouncerLimitExceeded = false,
   });
 
   final HeightNoBallResult result;
@@ -72,10 +79,19 @@ final class HeightNoBallAssessment extends Equatable {
   final bool bounced;
   final double waistM;
   final double shoulderM;
+  final bool bouncerLimitExceeded;
 
   @override
-  List<Object?> get props =>
-      <Object?>[result, confidence, ballHeightM, batsmanHeightM, bounced, waistM, shoulderM];
+  List<Object?> get props => <Object?>[
+        result,
+        confidence,
+        ballHeightM,
+        batsmanHeightM,
+        bounced,
+        waistM,
+        shoulderM,
+        bouncerLimitExceeded,
+      ];
 }
 
 /// Runs [UmpiringRules.classifyWide] and adds a confidence that shrinks near the limit.
@@ -87,6 +103,9 @@ WideAssessment assessWide({
   required bool batsmanMovedTowardBall,
   required double wicketConfidence,
   required double trajectoryConfidence,
+  BattingHand battingHand = BattingHand.unknown,
+  double? wicketCenterXM,
+  double? wicketHalfWidthM,
 }) {
   final WideResult result = UmpiringRules.classifyWide(
     ballAtBatsmanPlane: ballAtBatsmanPlane,
@@ -96,10 +115,22 @@ WideAssessment assessWide({
     batsmanMovedTowardBall: batsmanMovedTowardBall,
     wicketConfidence: wicketConfidence,
     trajectoryConfidence: trajectoryConfidence,
+    battingHand: battingHand,
+    wicketCenterXM: wicketCenterXM,
+    wicketHalfWidthM: wicketHalfWidthM,
   );
-  final double reach = batsmanHeightM * lateralReachMultiplier;
+  final WideGeometry geom = UmpiringRules.wideGeometry(
+    ballAtBatsmanPlane: ballAtBatsmanPlane,
+    batsmanCenter: batsmanCenter,
+    batsmanHeightM: batsmanHeightM,
+    lateralReachMultiplier: lateralReachMultiplier,
+    battingHand: battingHand,
+    wicketCenterXM: wicketCenterXM,
+    wicketHalfWidthM: wicketHalfWidthM,
+  );
+  final double reach = geom.reachM;
   final double lateral = ballAtBatsmanPlane.x - batsmanCenter.x;
-  final double distance = lateral.abs();
+  final double distance = geom.distanceM;
   final double base = clamp01(wicketConfidence < trajectoryConfidence
       ? wicketConfidence
       : trajectoryConfidence);
@@ -127,6 +158,7 @@ WideAssessment assessWide({
     batsmanMovedTowardBall: batsmanMovedTowardBall,
     wicketConfidence: wicketConfidence,
     trajectoryConfidence: trajectoryConfidence,
+    wideSide: geom.side,
   );
 }
 
@@ -142,20 +174,26 @@ HeightNoBallAssessment assessHeightNoBall({
   required HeightRuleConfig rules,
   required double measurementConfidence,
   double? uncertaintyM,
+  int bouncersBowledThisOver = 0,
 }) {
   final HeightNoBallResult result = UmpiringRules.classifyHeightNoBall(
     ballHeightM: ballHeightM,
     batsmanHeightM: batsmanHeightM,
     bounced: bounced,
     rules: rules,
+    bouncersBowledThisOver: bouncersBowledThisOver,
   );
   final double waist = batsmanHeightM * rules.waistHeightRatio;
   final double shoulder = batsmanHeightM * rules.shoulderHeightRatio;
+  final bool overBouncerLimit = bounced &&
+      rules.maxBouncersPerOver != null &&
+      bouncersBowledThisOver >= rules.maxBouncersPerOver! &&
+      ballHeightM > shoulder;
 
   // Distance from the nearest limit that could have changed the answer.
   final List<double> limits = <double>[
     if (!bounced && rules.fullTossAboveWaistIsNoBall) waist,
-    if (bounced && rules.bouncedAboveShoulderIsNoBall) shoulder,
+    if (bounced && (rules.bouncedAboveShoulderIsNoBall || (rules.maxBouncersPerOver != null && bouncersBowledThisOver >= rules.maxBouncersPerOver!))) shoulder,
     if (rules.aboveHeadIsNoBall) batsmanHeightM,
   ];
   double margin = 1;
@@ -180,6 +218,7 @@ HeightNoBallAssessment assessHeightNoBall({
     bounced: bounced,
     waistM: waist,
     shoulderM: shoulder,
+    bouncerLimitExceeded: overBouncerLimit,
   );
 }
 
@@ -215,10 +254,13 @@ abstract final class DecisionFactory {
         summary: 'Wide: not sure. The wicket or the ball path was not clear enough.',
       );
     }
+    final String sideTag = a.wideSide == 'LEG_SIDE'
+        ? ' down the leg side'
+        : (a.wideSide == 'OFF_SIDE' ? ' on the off side' : '');
     final String summary;
     if (a.result == WideResult.wide) {
-      summary = 'Wide: the ball passed ${_metres(a.distanceM)} m from the batter, '
-          'who can reach ${_metres(a.reachM)} m.';
+      summary = 'Wide$sideTag: the ball passed ${_metres(a.distanceM)} m from the line '
+          '(limit ${_metres(a.reachM)} m).';
     } else if (a.batsmanMovedTowardBall) {
       summary = 'Not a wide: the batter moved towards the ball.';
     } else {
@@ -237,8 +279,11 @@ abstract final class DecisionFactory {
 
   static DeliveryDecision heightNoBall(HeightNoBallAssessment a) {
     final String summary = a.result == HeightNoBallResult.noBall
-        ? 'No-ball: the ball was about ${_metres(a.ballHeightM)} m high '
-            '(${a.bounced ? 'after a bounce' : 'a full toss'}, waist is ${_metres(a.waistM)} m).'
+        ? (a.bouncerLimitExceeded
+            ? 'No-ball (bouncer limit): the ball rose to ${_metres(a.ballHeightM)} m '
+                'above the shoulder (${_metres(a.shoulderM)} m).'
+            : 'No-ball: the ball was about ${_metres(a.ballHeightM)} m high '
+                '(${a.bounced ? 'after a bounce' : 'a full toss'}, waist is ${_metres(a.waistM)} m).')
         : 'Legal height: about ${_metres(a.ballHeightM)} m '
             '(${a.bounced ? 'after a bounce' : 'a full toss'}).';
     return DeliveryDecision(
@@ -252,6 +297,7 @@ abstract final class DecisionFactory {
         'bounced': a.bounced,
         'waist_m': a.waistM,
         'shoulder_m': a.shoulderM,
+        if (a.bouncerLimitExceeded) 'bouncer_limit_exceeded': true,
       },
       summary: summary,
     );
@@ -307,7 +353,9 @@ abstract final class DecisionFactory {
         summary = 'LBW: the ball looks like it was going on to hit the wicket. Please review.';
       case LbwResult.likelyMissing:
         status = DeliveryDecision.statusFor(DeliveryDecisionType.lbw, a.confidence);
-        summary = 'LBW: the ball looks like it was missing the wicket. Please review.';
+        summary = a.pitchedOutsideLeg == true
+            ? 'LBW: pitched outside leg stump (not out).'
+            : 'LBW: the ball looks like it was missing the wicket. Please review.';
     }
     return DeliveryDecision(
       type: DeliveryDecisionType.lbw,
@@ -316,6 +364,9 @@ abstract final class DecisionFactory {
       status: status,
       evidence: <String, Object?>{
         'impact_in_line': a.impactInLine,
+        if (a.pitchedOutsideLeg != null) 'pitched_outside_leg': a.pitchedOutsideLeg,
+        if (a.impactPoint != null) 'impact_point': a.impactPoint!.toJson(),
+        if (a.bouncePoint != null) 'bounce_point': a.bouncePoint!.toJson(),
         'projected_hit_point': a.projectedHitPoint?.toJson(),
         'cone_half_angle_deg': a.coneHalfAngleDegrees,
         'rays_hitting': a.raysHitting,
@@ -358,6 +409,7 @@ abstract final class DecisionFactory {
         'distance_m': a.distanceM,
         'reach_m': a.reachM,
         'ball_lateral_m': a.ballLateralM,
+        'wide_side': a.wideSide,
         'batsman_moved_toward_ball': a.batsmanMovedTowardBall,
         'wicket_confidence': a.wicketConfidence,
         'trajectory_confidence': a.trajectoryConfidence,

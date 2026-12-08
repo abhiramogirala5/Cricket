@@ -10,6 +10,7 @@ import 'package:gully_umpire/cv/tracking/ball_track_point.dart';
 import 'package:gully_umpire/cv/tracking/speed_estimator.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision.dart';
 import 'package:gully_umpire/domain/decisions/wicket_family.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
 
 /// The wicket as found by the scene scan, in normalised image coordinates.
 final class WicketTarget extends Equatable {
@@ -32,6 +33,9 @@ final class DeliveryContext extends Equatable {
     required this.policy,
     required this.rules,
     required this.batsmanHeightM,
+    this.hasDeclaredHeight = true,
+    this.battingHand = BattingHand.unknown,
+    this.bouncersBowledThisOver = 0,
     this.wicket,
     this.readiness = ScanReadiness.ready,
     this.cameraToBatterM,
@@ -46,6 +50,16 @@ final class DeliveryContext extends Equatable {
 
   /// Height of the batter in metres (a default of 1.70 is used when nobody entered one).
   final double batsmanHeightM;
+
+  /// Whether [batsmanHeightM] was explicitly entered for this player; when false, the live
+  /// interpreter refines height optically against the marked wicket.
+  final bool hasDeclaredHeight;
+
+  /// Batting stance handedness (used for off-side vs leg-side wide lines and LBW pitching).
+  final BattingHand battingHand;
+
+  /// Number of shoulder-high bouncers already bowled in the current over.
+  final int bouncersBowledThisOver;
 
   /// The scanned wicket, or null when none was found.
   final WicketTarget? wicket;
@@ -67,6 +81,9 @@ final class DeliveryContext extends Equatable {
         policy,
         rules,
         batsmanHeightM,
+        hasDeclaredHeight,
+        battingHand,
+        bouncersBowledThisOver,
         wicket,
         readiness,
         cameraToBatterM,
@@ -101,6 +118,7 @@ final class DeliveryAnalysis {
     this.bounced,
     this.ballHeightM,
     this.ballLateralM,
+    this.batsmanHeightM,
     this.wasCancelled = false,
     this.notes = const <String>[],
     this.observations = const <BallObservation>[],
@@ -147,6 +165,9 @@ final class DeliveryAnalysis {
 
   /// Sideways position of the ball at the batter in metres from the batter (positive = right).
   final double? ballLateralM;
+
+  /// Effective upright batter height (metres) used to scale the delivery plane.
+  final double? batsmanHeightM;
 
   /// The analysis was stopped early.
   final bool wasCancelled;

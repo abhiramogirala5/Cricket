@@ -17,74 +17,96 @@ class ScoreboardCard extends StatelessWidget {
     final String? chase = board.chaseText;
     final double? rate = board.runRate;
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            color: AppColors.brandDark,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.md,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    board.battingTeamName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                  ),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        board.battingTeamName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white.withValues(alpha: 0.90),
+                        ),
+                      ),
+                    ),
+                    StatusChip(
+                      label: 'Innings ${board.innings.inningsNumber}',
+                      foreground: Colors.white,
+                      background: AppColors.brandPrimary,
+                    ),
+                  ],
                 ),
-                StatusChip(label: 'Innings ${board.innings.inningsNumber}'),
+                const SizedBox(height: AppSpacing.xs),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: <Widget>[
+                    Text(
+                      board.scoreText,
+                      style: text.headlineLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Flexible(
+                      child: Text(
+                        '${board.oversText} ov ${board.oversLimitText}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleSmall?.copyWith(
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ),
+                    if (rate != null) ...<Widget>[
+                      const SizedBox(width: AppSpacing.sm),
+                      Text(
+                        'RR ${formatDecimal(rate)}',
+                        style: text.bodySmall?.copyWith(
+                          color: Colors.white.withValues(alpha: 0.78),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ],
             ),
-            const SizedBox(height: AppSpacing.sm),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: <Widget>[
-                Text(
-                  board.scoreText,
-                  style: text.displayMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          if (chase != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.sm,
+              ),
+              decoration: const BoxDecoration(
+                color: AppColors.brandTint,
+              ),
+              child: Text(
+                chase,
+                style: text.titleSmall?.copyWith(
+                  color: AppColors.brandInk,
+                  fontWeight: FontWeight.w800,
                 ),
-                const SizedBox(width: AppSpacing.md),
-                Flexible(
-                  child: Text(
-                    '${board.oversText} ov ${board.oversLimitText}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.titleMedium?.copyWith(color: AppColors.inkMuted),
-                  ),
-                ),
-              ],
+              ),
             ),
-            if (rate != null) ...<Widget>[
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                'Run rate ${formatDecimal(rate)}',
-                style: text.bodyMedium?.copyWith(color: AppColors.inkMuted),
-              ),
-            ],
-            if (chase != null) ...<Widget>[
-              const SizedBox(height: AppSpacing.md),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.grassTint,
-                  borderRadius: BorderRadius.circular(AppSpacing.radius),
-                ),
-                child: Text(
-                  chase,
-                  style: text.titleSmall?.copyWith(
-                    color: AppColors.pitchGreenDark,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        ],
       ),
     );
   }

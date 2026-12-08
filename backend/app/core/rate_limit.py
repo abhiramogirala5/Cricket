@@ -46,6 +46,26 @@ class SlidingWindowRateLimiter:
             self._purge(cutoff)
         return None
 
+    def retry_after(self, key: str) -> int | None:
+        """Return seconds remaining in lockout without recording a hit, or ``None``."""
+        now = self._clock()
+        cutoff = now - self._window
+        hits = self._hits.get(key)
+        if not hits:
+            return None
+        while hits and hits[0] <= cutoff:
+            hits.popleft()
+        if not hits:
+            del self._hits[key]
+            return None
+        if len(hits) >= self._limit:
+            return max(1, math.ceil(hits[0] + self._window - now))
+        return None
+
+    def clear(self, key: str) -> None:
+        """Clear tracked hits for ``key`` (e.g. on successful authentication)."""
+        self._hits.pop(key, None)
+
     def reset(self) -> None:
         self._hits.clear()
 

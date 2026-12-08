@@ -35,7 +35,7 @@ enum WicketFamily {
       case WicketFamily.chair:
         return 'Chair';
       case WicketFamily.brickStack:
-        return 'Brick stack';
+        return 'Bricks / Stones';
       case WicketFamily.bottleStack:
         return 'Bottle stack';
       case WicketFamily.coneStack:

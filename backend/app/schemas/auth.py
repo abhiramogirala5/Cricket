@@ -44,6 +44,21 @@ class RegisterRequest(_EmailMixin):
     password: Password
     display_name: DisplayName
 
+    @field_validator("password")
+    @classmethod
+    def _password_strength(cls, value: str) -> str:
+        # Never echo the submitted password in validation errors.
+        if len(set(value)) < 4:
+            raise ValueError("password is too repetitive")
+        if len(value) < 16:
+            has_letter = any(ch.isalpha() for ch in value)
+            has_non_letter = any(not ch.isalpha() for ch in value)
+            if not (has_letter and has_non_letter):
+                raise ValueError(
+                    "password under 16 characters must mix letters with numbers or symbols"
+                )
+        return value
+
 
 class LoginRequest(_EmailMixin):
     # No length rules on login: wrong-length passwords simply fail as INVALID_CREDENTIALS.

@@ -147,6 +147,124 @@ void main() {
       expect(midX, closeTo(0.56, 0.06));
     });
 
+    test('detectOrRefineWicket rejects uniform grass/texture noise without false 0.94 lock', () {
+      const int w = 180;
+      const int h = 160;
+      final Uint8List grassNoise = Uint8List(w * h);
+      // Repeating uniform fine texture everywhere (like grass blades or concrete grain)
+      for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+          grassNoise[y * w + x] = 95 + ((x * 37 + y * 53) % 24);
+        }
+      }
+      final LumaFrame frame = LumaFrame(
+        width: w,
+        height: h,
+        timestampMs: 100,
+        pixels: grassNoise,
+      );
+
+      final OpticalWicketResult result = tracker.detectOrRefineWicket(
+        frame: frame,
+        searchCenter: const Point2D(0.50, 0.65),
+        family: WicketFamily.traditionalStumps,
+      );
+
+      expect(result.isOpticallyRefined, isFalse);
+      expect(result.confidence, lessThan(0.75));
+    });
+
+    test('detectOrRefineWicket detects compact stacked bricks or stones', () {
+      const int w = 200;
+      const int h = 200;
+      final Uint8List pixels = Uint8List(w * h)..fillRange(0, w * h, 40);
+      // Solid stacked brick/stone silhouette at x=92..108, y=115..140
+      for (int y = 115; y <= 140; y++) {
+        for (int x = 92; x <= 108; x++) {
+          pixels[y * w + x] = 195;
+        }
+      }
+      final LumaFrame frame = LumaFrame(
+        width: w,
+        height: h,
+        timestampMs: 100,
+        pixels: pixels,
+      );
+
+      final OpticalWicketResult result = tracker.detectOrRefineWicket(
+        frame: frame,
+        searchCenter: null,
+        family: WicketFamily.brickStack,
+      );
+
+      expect(result.isOpticallyRefined, isTrue);
+      expect(result.confidence, greaterThanOrEqualTo(0.76));
+      final double midX = (result.corners[0].x + result.corners[1].x) / 2;
+      expect(midX, closeTo(0.50, 0.05));
+    });
+
+    test('detectOrRefineWicket finds flanking brick stack beside batter and infers family', () {
+      const int w = 240;
+      const int h = 240;
+      final Uint8List pixels = Uint8List(w * h)..fillRange(0, w * h, 45);
+      // Brick stack standing next to batter at x=126..148 (center ~0.57), y=144..166
+      for (int y = 144; y <= 166; y++) {
+        for (int x = 126; x <= 148; x++) {
+          pixels[y * w + x] = 200;
+        }
+      }
+      final LumaFrame frame = LumaFrame(
+        width: w,
+        height: h,
+        timestampMs: 100,
+        pixels: pixels,
+      );
+
+      final OpticalWicketResult result = tracker.detectOrRefineWicket(
+        frame: frame,
+        searchCenter: null,
+        batterGroundPoint: const Point2D(0.45, 0.70),
+        batterHeightNorm: 0.34,
+        inferFamily: true,
+      );
+
+      expect(result.isOpticallyRefined, isTrue);
+      final double midX = (result.corners[0].x + result.corners[1].x) / 2;
+      expect(midX, closeTo(137 / 240, 0.04));
+      expect(result.family, WicketFamily.brickStack);
+    });
+
+    test('detectOrRefineWicket infers traditionalStumps for tall narrow 3-bar wicket', () {
+      const int w = 240;
+      const int h = 240;
+      final Uint8List pixels = Uint8List(w * h)..fillRange(0, w * h, 40);
+      // 3 tall thin stumps at x=114, 120, 126, y=104..164 (60px tall vs ~14px wide)
+      for (int y = 104; y <= 164; y++) {
+        for (final int sx in <int>[114, 120, 126]) {
+          for (int dx = -1; dx <= 1; dx++) {
+            pixels[y * w + sx + dx] = 225;
+          }
+        }
+      }
+      final LumaFrame frame = LumaFrame(
+        width: w,
+        height: h,
+        timestampMs: 100,
+        pixels: pixels,
+      );
+
+      final OpticalWicketResult result = tracker.detectOrRefineWicket(
+        frame: frame,
+        searchCenter: null,
+        batterGroundPoint: const Point2D(0.44, 0.68),
+        batterHeightNorm: 0.40,
+        inferFamily: true,
+      );
+
+      expect(result.isOpticallyRefined, isTrue);
+      expect(result.family, WicketFamily.traditionalStumps);
+    });
+
     test('spatial anchor tracking detects camera ego-motion and shifts corners', () {
       const int w = 160;
       const int h = 120;

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.api.deps import PasswordServiceDep, SessionDep, SettingsDep
-from app.core.rate_limit import enforce_auth_rate_limit
+from app.core.errors import ApiError, rate_limited
+from app.core.rate_limit import SlidingWindowRateLimiter, enforce_auth_rate_limit
 from app.schemas.auth import (
     AuthResponse,
     LoginRequest,
@@ -49,14 +50,29 @@ async def register(
 
 @router.post("/login", response_model=AuthResponse)
 async def login(
+    request: Request,
     body: LoginRequest,
     session: SessionDep,
     settings: SettingsDep,
     passwords: PasswordServiceDep,
 ) -> AuthResponse:
-    user, tokens = await auth_service.login(
-        session, settings, passwords, email=body.email, password=body.password
+    limiter: SlidingWindowRateLimiter | None = getattr(
+        request.app.state, "login_failure_limiter", None
     )
+    if limiter is not None:
+        retry_after = limiter.retry_after(body.email)
+        if retry_after is not None:
+            raise rate_limited(retry_after)
+    try:
+        user, tokens = await auth_service.login(
+            session, settings, passwords, email=body.email, password=body.password
+        )
+    except ApiError:
+        if limiter is not None:
+            limiter.check(body.email)
+        raise
+    if limiter is not None:
+        limiter.clear(body.email)
     return AuthResponse(user=UserRead.model_validate(user), tokens=_token_pair(tokens))
 
 

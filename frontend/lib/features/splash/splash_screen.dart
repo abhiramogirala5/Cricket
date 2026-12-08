@@ -12,7 +12,7 @@ class SplashScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AsyncValue<Object?> session = ref.watch(sessionControllerProvider);
-    final Object? error = session.hasError ? session.error : null;
+    final Object? error = (!session.isLoading && session.hasError) ? session.error : null;
     return Scaffold(
       body: Center(
         child: Padding(
@@ -24,7 +24,7 @@ class SplashScreen extends ConsumerWidget {
                 width: 88,
                 height: 88,
                 decoration: const BoxDecoration(
-                  color: AppColors.pitchGreen,
+                  color: AppColors.brandDark,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(Icons.sports_cricket, size: 46, color: Colors.white),

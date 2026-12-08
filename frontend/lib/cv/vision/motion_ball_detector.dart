@@ -164,7 +164,8 @@ List<BallObservation> scoreBlobs(
     final double sizeScore =
         scoreRising(diameter, low: config.minDiameterPx, high: config.minDiameterPx * 2) *
             scoreFalling(diameter, good: maxDiameter * 0.5, bad: maxDiameter);
-    final double shapeScore = scoreFalling(elongation, good: 2.5, bad: config.maxElongation);
+    final double shapeRaw = scoreFalling(elongation, good: 3.0, bad: config.maxElongation + 3.0);
+    final double shapeScore = elongation <= config.maxElongation ? math.max(0.15, shapeRaw) : shapeRaw;
     final double fillScore =
         scoreRising(fill, low: config.minFill * 0.6, high: 0.8);
     final double contrastScore =

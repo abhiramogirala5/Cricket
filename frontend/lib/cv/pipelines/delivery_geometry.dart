@@ -136,14 +136,79 @@ LinearFit? fitLinear(List<double> xs, List<double> ys) {
   return LinearFit(slope: slope, intercept: intercept, rms: math.sqrt(sumSquares / n), meanY: meanY);
 }
 
+/// Fits a line to the points robustly using Iteratively Reweighted Least Squares (Huber weights)
+/// so 1-2 noisy/blurred blob diameter outliers cannot skew the depth slope. Falls back to
+/// [fitLinear] when there are fewer than 5 points.
+LinearFit? fitLinearRobust(List<double> xs, List<double> ys) {
+  final int n = xs.length;
+  LinearFit? fit = fitLinear(xs, ys);
+  if (fit == null || n < 5) {
+    return fit;
+  }
+  final List<double> residuals = List<double>.filled(n, 0);
+  final List<double> sortedAbs = List<double>.filled(n, 0);
+  final List<double> weights = List<double>.filled(n, 1.0);
+  for (int iter = 0; iter < 4; iter++) {
+    for (int i = 0; i < n; i++) {
+      final double r = (ys[i] - fit!.valueAt(xs[i])).abs();
+      residuals[i] = r;
+      sortedAbs[i] = r;
+    }
+    sortedAbs.sort();
+    final double medianAbs = sortedAbs[n ~/ 2];
+    final double scale = math.max(1e-6, 1.4826 * medianAbs);
+    final double huberK = 1.5 * scale;
+    double wSum = 0;
+    double wx = 0;
+    double wy = 0;
+    for (int i = 0; i < n; i++) {
+      final double r = residuals[i];
+      final double w = r <= huberK ? 1.0 : huberK / r;
+      weights[i] = w;
+      wSum += w;
+      wx += w * xs[i];
+      wy += w * ys[i];
+    }
+    if (!(wSum > 0)) {
+      break;
+    }
+    final double meanX = wx / wSum;
+    final double meanY = wy / wSum;
+    double sxx = 0;
+    double sxy = 0;
+    for (int i = 0; i < n; i++) {
+      final double dx = xs[i] - meanX;
+      sxx += weights[i] * dx * dx;
+      sxy += weights[i] * dx * (ys[i] - meanY);
+    }
+    if (!(sxx > 0)) {
+      break;
+    }
+    final double slope = sxy / sxx;
+    final double intercept = meanY - slope * meanX;
+    double sumSq = 0;
+    for (int i = 0; i < n; i++) {
+      final double res = ys[i] - (intercept + slope * xs[i]);
+      sumSq += weights[i] * res * res;
+    }
+    fit = LinearFit(
+      slope: slope,
+      intercept: intercept,
+      rms: math.sqrt(sumSq / wSum),
+      meanY: meanY,
+    );
+  }
+  return fit;
+}
+
 /// The time (ms) at which the ball reached the batter's plane, or null when it cannot be found.
 ///
 /// A ball of known size looks smaller the further away it is, so `1 / apparent diameter` grows
 /// linearly with time while the ball flies at a steady speed away from the camera. A line is fitted
-/// to the most recent observations in which the ball is still clearly nearer than the batter, and
-/// the time at which it reaches [planeDiameter] (the ball's apparent size at the batter) is the
-/// arrival. The fit is only trusted when the ball was seen for long enough, the line is a good fit
-/// and the crossing is close to the last fitted observation.
+/// robustly to the most recent observations in which the ball is still clearly nearer than the
+/// batter, and the time at which it reaches [planeDiameter] (the ball's apparent size at the
+/// batter) is the arrival. The fit is only trusted when the ball was seen for long enough, the line
+/// is a good fit and the crossing is close to the last fitted observation.
 double? estimateArrivalMs(
   List<BallObservation> observations, {
   required double planeDiameter,
@@ -161,7 +226,7 @@ double? estimateArrivalMs(
         ? near.sublist(near.length - config.arrivalFitPoints)
         : near;
     final int t0 = used.first.timestampMs;
-    final LinearFit? fit = fitLinear(
+    final LinearFit? fit = fitLinearRobust(
       used.map<double>((BallObservation o) => (o.timestampMs - t0).toDouble()).toList(),
       used.map<double>((BallObservation o) => 1.0 / o.diameter).toList(),
     );
@@ -180,7 +245,7 @@ double? estimateArrivalMs(
   final List<BallObservation> valid = observations.where((BallObservation o) => o.diameter > 0).toList();
   if (valid.length >= config.minArrivalFitPoints) {
     final int t0 = valid.first.timestampMs;
-    final LinearFit? fit = fitLinear(
+    final LinearFit? fit = fitLinearRobust(
       valid.map<double>((BallObservation o) => (o.timestampMs - t0).toDouble()).toList(),
       valid.map<double>((BallObservation o) => 1.0 / o.diameter).toList(),
     );
@@ -196,7 +261,8 @@ double? estimateArrivalMs(
 }
 
 /// The ball position at [timestampMs]: interpolated between observations, or extended from the
-/// last two observations by at most [DeliveryGeometryConfig.maxPositionExtrapolationMs].
+/// trailing observations (up to 4 points to suppress 1-pixel jitter) by at most
+/// [DeliveryGeometryConfig.maxPositionExtrapolationMs].
 Point2D? ballPositionAt(
   List<BallObservation> observations,
   double timestampMs, {
@@ -212,13 +278,19 @@ Point2D? ballPositionAt(
     }
   }
   if (observations.length >= 2) {
-    final BallObservation a = observations[observations.length - 2];
-    final BallObservation b = observations[observations.length - 1];
-    final double gap = timestampMs - b.timestampMs;
-    if (gap > 0 && gap <= config.maxPositionExtrapolationMs) {
-      final int span = math.max(1, b.timestampMs - a.timestampMs);
-      final double scale = gap / span;
-      return Point2D(b.x + (b.x - a.x) * scale, b.y + (b.y - a.y) * scale);
+    final BallObservation last = observations.last;
+    final double gapMs = timestampMs - last.timestampMs;
+    if (gapMs > 0 && gapMs <= config.maxPositionExtrapolationMs) {
+      final int start = math.max(0, observations.length - 4);
+      final Point2D? velocity = _velocitySlice(observations, start, observations.length);
+      if (velocity != null) {
+        final double gapSec = gapMs / 1000.0;
+        return Point2D(last.x + velocity.x * gapSec, last.y + velocity.y * gapSec);
+      }
+      final BallObservation a = observations[observations.length - 2];
+      final int span = math.max(1, last.timestampMs - a.timestampMs);
+      final double scale = gapMs / span;
+      return Point2D(last.x + (last.x - a.x) * scale, last.y + (last.y - a.y) * scale);
     }
   }
   return null;
@@ -319,13 +391,15 @@ ContactInfo? detectContact(
     if (ts < arrivalMs - config.contactWindowBeforeMs || ts > arrivalMs + config.contactWindowAfterMs) {
       continue;
     }
-    final List<BallObservation> before = path.sublist(math.max(0, i - 3), i + 1);
-    final List<BallObservation> after = path.sublist(i, math.min(path.length, i + 4));
-    if (before.length < 3 || after.length < 3) {
+    final int beforeStart = math.max(0, i - 3);
+    final int beforeEnd = i + 1;
+    final int afterStart = i;
+    final int afterEnd = math.min(path.length, i + 4);
+    if (beforeEnd - beforeStart < 3 || afterEnd - afterStart < 3) {
       continue;
     }
-    final Point2D? velocityBefore = _velocity(before);
-    final Point2D? velocityAfter = _velocity(after);
+    final Point2D? velocityBefore = _velocitySlice(path, beforeStart, beforeEnd);
+    final Point2D? velocityAfter = _velocitySlice(path, afterStart, afterEnd);
     if (velocityBefore == null || velocityAfter == null) {
       continue;
     }
@@ -340,15 +414,37 @@ ContactInfo? detectContact(
   return best;
 }
 
-/// Image velocity (normalised units per second) over a short stretch of the path.
-Point2D? _velocity(List<BallObservation> stretch) {
-  final int t0 = stretch.first.timestampMs;
-  final List<double> seconds =
-      stretch.map<double>((BallObservation o) => (o.timestampMs - t0) / 1000.0).toList();
-  final LinearFit? fitX = fitLinear(seconds, stretch.map<double>((BallObservation o) => o.x).toList());
-  final LinearFit? fitY = fitLinear(seconds, stretch.map<double>((BallObservation o) => o.y).toList());
-  if (fitX == null || fitY == null) {
+/// Image velocity (normalised units per second) over `path[start..end)` without allocating.
+Point2D? _velocitySlice(List<BallObservation> path, int start, int end) {
+  final int n = end - start;
+  if (n < 2) {
     return null;
   }
-  return Point2D(fitX.slope, fitY.slope);
+  final int t0 = path[start].timestampMs;
+  double meanT = 0;
+  double meanX = 0;
+  double meanY = 0;
+  for (int i = start; i < end; i++) {
+    final BallObservation o = path[i];
+    meanT += (o.timestampMs - t0) / 1000.0;
+    meanX += o.x;
+    meanY += o.y;
+  }
+  meanT /= n;
+  meanX /= n;
+  meanY /= n;
+  double stt = 0;
+  double stx = 0;
+  double sty = 0;
+  for (int i = start; i < end; i++) {
+    final BallObservation o = path[i];
+    final double dt = (o.timestampMs - t0) / 1000.0 - meanT;
+    stt += dt * dt;
+    stx += dt * (o.x - meanX);
+    sty += dt * (o.y - meanY);
+  }
+  if (!(stt > 0)) {
+    return null;
+  }
+  return Point2D(stx / stt, sty / stt);
 }

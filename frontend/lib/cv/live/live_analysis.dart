@@ -16,6 +16,7 @@ import 'package:gully_umpire/cv/pipelines/pose_sample.dart';
 import 'package:gully_umpire/cv/rules/umpiring_rules.dart';
 import 'package:gully_umpire/cv/scene/scan_readiness.dart';
 import 'package:gully_umpire/domain/decisions/wicket_family.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
 
 /// Version label stored with the suggestions that the live camera produced.
 const String liveModelVersion = 'live-motion-1';
@@ -27,6 +28,9 @@ final class LiveInputs extends Equatable {
     required this.rules,
     required this.batsmanHeightM,
     required this.ballKind,
+    this.hasDeclaredHeight = true,
+    this.battingHand = BattingHand.unknown,
+    this.bouncersBowledThisOver = 0,
     this.wicket,
     this.wicketConfidence = 0.9,
     this.wicketFamily,
@@ -42,6 +46,15 @@ final class LiveInputs extends Equatable {
 
   /// Height of the batter who is facing (metres).
   final double batsmanHeightM;
+
+  /// Whether [batsmanHeightM] was entered explicitly for this player.
+  final bool hasDeclaredHeight;
+
+  /// Handedness of the striker for off-side vs leg-side wide & LBW rules.
+  final BattingHand battingHand;
+
+  /// Shoulder-high bouncers already bowled in the current over.
+  final int bouncersBowledThisOver;
 
   /// The ball that is bowled.
   final BallKind ballKind;
@@ -68,6 +81,9 @@ final class LiveInputs extends Equatable {
       policy: policy,
       rules: rules,
       batsmanHeightM: batsmanHeightM,
+      hasDeclaredHeight: hasDeclaredHeight,
+      battingHand: battingHand,
+      bouncersBowledThisOver: bouncersBowledThisOver,
       wicket: outline == null
           ? null
           : WicketTarget(polygon: outline, confidence: wicketConfidence, family: wicketFamily),
@@ -82,6 +98,9 @@ final class LiveInputs extends Equatable {
     DevicePolicy? policy,
     UmpiringRuleConfig? rules,
     double? batsmanHeightM,
+    bool? hasDeclaredHeight,
+    BattingHand? battingHand,
+    int? bouncersBowledThisOver,
     BallKind? ballKind,
     Polygon? wicket,
     double? wicketConfidence,
@@ -94,6 +113,9 @@ final class LiveInputs extends Equatable {
       policy: policy ?? this.policy,
       rules: rules ?? this.rules,
       batsmanHeightM: batsmanHeightM ?? this.batsmanHeightM,
+      hasDeclaredHeight: hasDeclaredHeight ?? this.hasDeclaredHeight,
+      battingHand: battingHand ?? this.battingHand,
+      bouncersBowledThisOver: bouncersBowledThisOver ?? this.bouncersBowledThisOver,
       ballKind: ballKind ?? this.ballKind,
       wicket: wicket ?? this.wicket,
       wicketConfidence: wicketConfidence ?? this.wicketConfidence,
@@ -108,6 +130,9 @@ final class LiveInputs extends Equatable {
         policy,
         rules,
         batsmanHeightM,
+        hasDeclaredHeight,
+        battingHand,
+        bouncersBowledThisOver,
         ballKind,
         wicket,
         wicketConfidence,
@@ -172,7 +197,7 @@ Future<LiveDeliveryResult> analyseLiveDelivery({
     analysis: analysis,
     ballKind: inputs.ballKind,
     aspectRatio: capture.aspectRatio,
-    batterHeightM: inputs.batsmanHeightM,
+    batterHeightM: analysis.batsmanHeightM ?? inputs.batsmanHeightM,
     wicket: inputs.wicket,
     heightUncertaintyM: config.heightUncertaintyM,
     waistRatio: inputs.rules.height.waistHeightRatio,

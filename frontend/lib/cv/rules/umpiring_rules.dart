@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:equatable/equatable.dart';
 import 'package:gully_umpire/cv/geometry/point3d.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
 
 /// Result of [UmpiringRules.classifyWide].
 enum WideResult {
@@ -35,6 +38,7 @@ final class HeightRuleConfig extends Equatable {
     this.aboveHeadIsNoBall = true,
     this.waistHeightRatio = 0.55,
     this.shoulderHeightRatio = 0.82,
+    this.maxBouncersPerOver,
   });
 
   final bool fullTossAboveWaistIsNoBall;
@@ -46,6 +50,9 @@ final class HeightRuleConfig extends Equatable {
   final double waistHeightRatio;
   final double shoulderHeightRatio;
 
+  /// Optional limit of shoulder-high bouncers per over before extra bouncers become no-balls.
+  final int? maxBouncersPerOver;
+
   @override
   List<Object?> get props => <Object?>[
         fullTossAboveWaistIsNoBall,
@@ -53,19 +60,80 @@ final class HeightRuleConfig extends Equatable {
         aboveHeadIsNoBall,
         waistHeightRatio,
         shoulderHeightRatio,
+        maxBouncersPerOver,
       ];
 }
+
+/// Computed lateral distance, reach limit, and side (`OFF_SIDE`, `LEG_SIDE`, `SYMMETRIC`).
+typedef WideGeometry = ({double distanceM, double reachM, String side});
 
 /// Deterministic wide / height no-ball rules (spec §9). Pure functions, no I/O.
 abstract final class UmpiringRules {
   /// Below this wicket or trajectory confidence no wide call is made.
   static const double minWideConfidence = 0.7;
 
-  /// A wide is a ball that passes further from the batsman's centre than he could reach.
+  /// Standard regulation stump span half-width (9 in = 0.2286 m -> 0.1143 m half-width).
+  static const double defaultWicketHalfWidthM = 0.1143;
+
+  /// Computes lateral distance and reach limit taking into account batsman height,
+  /// batting hand, and the wicket/off-leg line when known.
+  ///
+  /// Looking from behind the bowler's end:
+  /// * Right-hander: `+x` (image right) is leg side, `-x` (image left) is off side.
+  /// * Left-hander: `-x` (image left) is leg side, `+x` (image right) is off side.
+  static WideGeometry wideGeometry({
+    required Point3D ballAtBatsmanPlane,
+    required Point3D batsmanCenter,
+    required double batsmanHeightM,
+    required double lateralReachMultiplier,
+    BattingHand battingHand = BattingHand.unknown,
+    double? wicketCenterXM,
+    double? wicketHalfWidthM,
+  }) {
+    final double offReach = batsmanHeightM * lateralReachMultiplier;
+    if (battingHand == BattingHand.unknown) {
+      return (
+        distanceM: (ballAtBatsmanPlane.x - batsmanCenter.x).abs(),
+        reachM: offReach,
+        side: 'SYMMETRIC',
+      );
+    }
+
+    final double lineCenterX = wicketCenterXM ?? batsmanCenter.x;
+    final double deltaFromWicket = ballAtBatsmanPlane.x - lineCenterX;
+    final bool isLegSide = battingHand == BattingHand.right
+        ? deltaFromWicket > 0
+        : deltaFromWicket < 0;
+
+    if (isLegSide) {
+      // Leg-side wides are anchored to the leg stump line (stricter than off-side reach).
+      final double stumpHalf = wicketHalfWidthM ?? defaultWicketHalfWidthM;
+      final double legReach = math.min(offReach, stumpHalf + batsmanHeightM * 0.13);
+      return (
+        distanceM: deltaFromWicket.abs(),
+        reachM: legReach,
+        side: 'LEG_SIDE',
+      );
+    }
+
+    // Off-side wide is governed by batsman reach from their stance/crease line.
+    final double offAnchorX = wicketCenterXM == null
+        ? batsmanCenter.x
+        : (battingHand == BattingHand.right
+            ? math.min(batsmanCenter.x, wicketCenterXM)
+            : math.max(batsmanCenter.x, wicketCenterXM));
+    return (
+      distanceM: (ballAtBatsmanPlane.x - offAnchorX).abs(),
+      reachM: offReach,
+      side: 'OFF_SIDE',
+    );
+  }
+
+  /// A wide is a ball that passes further from the batsman's line/reach than permitted.
   ///
   /// * Inconclusive when the wicket or the trajectory is not trustworthy enough.
   /// * Never a wide when the batsman moved towards the ball.
-  /// * Otherwise wide when the sideways distance exceeds `batsmanHeight x lateralReachMultiplier`.
+  /// * Applies leg-side vs off-side line rules when [battingHand] is known.
   static WideResult classifyWide({
     required Point3D ballAtBatsmanPlane,
     required Point3D batsmanCenter,
@@ -74,6 +142,9 @@ abstract final class UmpiringRules {
     required bool batsmanMovedTowardBall,
     required double wicketConfidence,
     required double trajectoryConfidence,
+    BattingHand battingHand = BattingHand.unknown,
+    double? wicketCenterXM,
+    double? wicketHalfWidthM,
   }) {
     if (wicketConfidence < minWideConfidence || trajectoryConfidence < minWideConfidence) {
       return WideResult.inconclusive;
@@ -81,19 +152,27 @@ abstract final class UmpiringRules {
     if (batsmanMovedTowardBall) {
       return WideResult.notWide;
     }
-    final double reach = batsmanHeightM * lateralReachMultiplier;
-    final double distance = (ballAtBatsmanPlane.x - batsmanCenter.x).abs();
-    return distance > reach ? WideResult.wide : WideResult.notWide;
+    final WideGeometry geom = wideGeometry(
+      ballAtBatsmanPlane: ballAtBatsmanPlane,
+      batsmanCenter: batsmanCenter,
+      batsmanHeightM: batsmanHeightM,
+      lateralReachMultiplier: lateralReachMultiplier,
+      battingHand: battingHand,
+      wicketCenterXM: wicketCenterXM,
+      wicketHalfWidthM: wicketHalfWidthM,
+    );
+    return geom.distanceM > geom.reachM ? WideResult.wide : WideResult.notWide;
   }
 
   /// Height no-ball rules:
-  /// a full toss above the waist, a bounced ball above the shoulder (if enabled) and any ball
-  /// above the batsman's head (if enabled) are no-balls. Everything else is legal.
+  /// a full toss above the waist, a bounced ball above the shoulder (if enabled or over-limit
+  /// bouncer count exceeded) and any ball above the batsman's head (if enabled) are no-balls.
   static HeightNoBallResult classifyHeightNoBall({
     required double ballHeightM,
     required double batsmanHeightM,
     required bool bounced,
     required HeightRuleConfig rules,
+    int bouncersBowledThisOver = 0,
   }) {
     final double waist = batsmanHeightM * rules.waistHeightRatio;
     final double shoulder = batsmanHeightM * rules.shoulderHeightRatio;
@@ -102,6 +181,12 @@ abstract final class UmpiringRules {
       return HeightNoBallResult.noBall;
     }
     if (bounced && rules.bouncedAboveShoulderIsNoBall && ballHeightM > shoulder) {
+      return HeightNoBallResult.noBall;
+    }
+    if (bounced &&
+        rules.maxBouncersPerOver != null &&
+        bouncersBowledThisOver >= rules.maxBouncersPerOver! &&
+        ballHeightM > shoulder) {
       return HeightNoBallResult.noBall;
     }
     if (rules.aboveHeadIsNoBall && ballHeightM > batsmanHeightM) {

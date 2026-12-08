@@ -54,19 +54,55 @@ final class AcousticImpulseConfig {
 final class AcousticImpulseDetector implements AudioAnalyzer {
   AcousticImpulseDetector({
     this.config = const AcousticImpulseConfig(),
-  });
+  })  : _hannWindow = _buildHann(config.windowSamples),
+        _goertzelCoeffs = _buildGoertzelCoeffs(config.sampleRate);
 
   final AcousticImpulseConfig config;
   final List<AudioImpulse> _history = <AudioImpulse>[];
+  final Float64List _hannWindow;
+  final Float64List _goertzelCoeffs;
+
+  static const List<double> _probeFrequenciesHz = <double>[
+    300,
+    600,
+    1200,
+    1800,
+    2400,
+    3000,
+    3600,
+    4200,
+    5000,
+  ];
+
+  static Float64List _buildHann(int win) {
+    final Float64List table = Float64List(win);
+    final double invDenom = win > 1 ? 1.0 / (win - 1) : 1.0;
+    for (int i = 0; i < win; i++) {
+      table[i] = 0.5 * (1.0 - math.cos(2.0 * math.pi * i * invDenom));
+    }
+    return table;
+  }
+
+  static Float64List _buildGoertzelCoeffs(int sampleRate) {
+    final Float64List coeffs = Float64List(_probeFrequenciesHz.length);
+    for (int i = 0; i < _probeFrequenciesHz.length; i++) {
+      coeffs[i] = 2.0 * math.cos(2.0 * math.pi * _probeFrequenciesHz[i] / sampleRate);
+    }
+    return coeffs;
+  }
 
   double _noiseFloorEnergy = 0.001;
   int _lastImpulseTimestampMs = -1000;
+  int _chunksProcessed = 0;
   bool _disposed = false;
+
+  /// True once real PCM audio frames have been delivered to this analyzer.
+  bool get hasAudioStream => _chunksProcessed > 0;
 
   @override
   CvModelInfo get modelInfo => const CvModelInfo(
         name: 'Acoustic DSP Impulse Detector',
-        version: 'dsp-ultraedge-1.0',
+        version: 'dsp-ultraedge-2.0',
       );
 
   /// Ingests a chunk of raw 16-bit linear PCM audio samples (mono).
@@ -79,6 +115,7 @@ final class AcousticImpulseDetector implements AudioAnalyzer {
     if (_disposed || samples.isEmpty) {
       return;
     }
+    _chunksProcessed += 1;
 
     final int win = config.windowSamples;
     final int hop = config.hopSamples;
@@ -90,9 +127,7 @@ final class AcousticImpulseDetector implements AudioAnalyzer {
     for (int offset = 0; offset + win <= samples.length; offset += hop) {
       double sumSquares = 0.0;
       double peak = 0.0;
-      int zeroCrossings = 0;
 
-      double prev = samples[offset] / 32768.0;
       for (int i = 0; i < win; i++) {
         final double s = samples[offset + i] / 32768.0;
         final double sAbs = s.abs();
@@ -100,68 +135,96 @@ final class AcousticImpulseDetector implements AudioAnalyzer {
           peak = sAbs;
         }
         sumSquares += s * s;
-
-        // Count zero crossings for spectral centroid approximation
-        if ((s >= 0 && prev < 0) || (s < 0 && prev >= 0)) {
-          zeroCrossings++;
-        }
-        prev = s;
       }
 
       final double energy = sumSquares / win;
       final int frameTimeMs = timestampMs + ((offset * 1000) ~/ config.sampleRate);
-
-      // Estimate spectral centroid from Zero Crossing Rate (ZCR) and first-order difference ratio
-      // ZCR in speech/audio processing: f_centroid ~ ZCR * (sampleRate / 2) / (N_samples)
-      final double zcr = zeroCrossings / win.toDouble();
-      final double estimatedCentroid = zcr * (config.sampleRate / 2.0);
 
       // Evaluate transient energy rise in decibels relative to noise floor
       final double currentDb = 10.0 * math.log(math.max(1e-7, energy)) / math.ln10;
       final double noiseDb = 10.0 * math.log(math.max(1e-7, _noiseFloorEnergy)) / math.ln10;
       final double riseDb = currentDb - noiseDb;
 
-      // Check impulse criteria: sharp energy spike above noise floor + sufficient amplitude
+      // Fast pre-check before running multi-band Goertzel spectral centroid
       final bool isSpike = riseDb >= config.minImpulseRiseDb && peak >= config.minPeakAmplitude;
-      final bool isWillowBand = estimatedCentroid >= (config.edgeCentroidLowHz * 0.75) &&
-          estimatedCentroid <= (config.edgeCentroidHighHz * 1.35);
 
-      // Refractory period: edge impulses must be separated by at least 25ms
-      if (isSpike && isWillowBand && (frameTimeMs - _lastImpulseTimestampMs) > 25) {
-        _lastImpulseTimestampMs = frameTimeMs;
+      if (isSpike && (frameTimeMs - _lastImpulseTimestampMs) > 25) {
+        final double estimatedCentroid = _goertzelCentroidHz(samples, offset, win);
+        final bool isWillowBand = estimatedCentroid >= (config.edgeCentroidLowHz * 0.75) &&
+            estimatedCentroid <= (config.edgeCentroidHighHz * 1.35);
 
-        // Confidence score based on spectral proximity to ideal willow resonance (~2500 Hz)
-        // and loudness of transient rise
-        final double centroidScore =
-            1.0 - (estimatedCentroid - 2800.0).abs() / 2500.0;
-        final double amplitudeScore = clamp01(peak / 0.5);
-        final double riseScore = clamp01((riseDb - config.minImpulseRiseDb) / 20.0);
+        if (isWillowBand) {
+          _lastImpulseTimestampMs = frameTimeMs;
 
-        final double confidence = clampDouble(
-          centroidScore * 0.40 + amplitudeScore * 0.35 + riseScore * 0.25,
-          0.10,
-          0.98,
-        );
+          // Confidence score based on spectral proximity to ideal willow resonance (~2500 Hz)
+          // and loudness of transient rise
+          final double centroidScore =
+              1.0 - (estimatedCentroid - 2800.0).abs() / 2500.0;
+          final double amplitudeScore = clamp01(peak / 0.5);
+          final double riseScore = clamp01((riseDb - config.minImpulseRiseDb) / 20.0);
 
-        _history.add(
-          AudioImpulse(
-            timestampMs: frameTimeMs,
-            peakAmplitude: clamp01(peak),
-            spectralCentroid: estimatedCentroid.clamp(100.0, 10000.0),
-            impulseConfidence: confidence,
-          ),
-        );
-      } else {
-        // Slow adaptation of background noise floor
-        _noiseFloorEnergy = 0.95 * _noiseFloorEnergy + 0.05 * energy;
+          final double confidence = clampDouble(
+            centroidScore * 0.40 + amplitudeScore * 0.35 + riseScore * 0.25,
+            0.10,
+            0.98,
+          );
+
+          _history.add(
+            AudioImpulse(
+              timestampMs: frameTimeMs,
+              peakAmplitude: clamp01(peak),
+              spectralCentroid: estimatedCentroid.clamp(100.0, 10000.0),
+              impulseConfidence: confidence,
+            ),
+          );
+          continue;
+        }
       }
+
+      // Slow adaptation of background noise floor
+      _noiseFloorEnergy = 0.95 * _noiseFloorEnergy + 0.05 * energy;
     }
 
     _prune(timestampMs);
   }
 
+  /// Computes the power-weighted spectral centroid across probe frequency bins via Goertzel DFT
+  /// with a precomputed Hann window, separating crisp willow edges (1.5-4.2 kHz) from low-frequency pad thuds.
+  double _goertzelCentroidHz(Int16List samples, int offset, int win) {
+    double weightedFreqSum = 0.0;
+    double totalPower = 0.0;
+
+    for (int f = 0; f < _probeFrequenciesHz.length; f++) {
+      final double freq = _probeFrequenciesHz[f];
+      final double coeff = _goertzelCoeffs[f];
+      double q0 = 0.0;
+      double q1 = 0.0;
+      double q2 = 0.0;
+      for (int i = 0; i < win; i++) {
+        final double sample = (samples[offset + i] / 32768.0) * _hannWindow[i];
+        q0 = coeff * q1 - q2 + sample;
+        q2 = q1;
+        q1 = q0;
+      }
+      final double power = math.max(0.0, q1 * q1 + q2 * q2 - q1 * q2 * coeff);
+      weightedFreqSum += freq * power;
+      totalPower += power;
+    }
+
+    if (totalPower <= 1e-12) {
+      return 0.0;
+    }
+    return weightedFreqSum / totalPower;
+  }
+
   void _prune(int nowMs) {
+    if (_history.isEmpty) {
+      return;
+    }
     final int cutoff = nowMs - config.historyDurationMs;
+    if (_history.first.timestampMs >= cutoff) {
+      return;
+    }
     _history.removeWhere((AudioImpulse impulse) => impulse.timestampMs < cutoff);
   }
 

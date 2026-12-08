@@ -12,6 +12,7 @@ import 'package:gully_umpire/core/di/core_providers.dart';
 import 'package:gully_umpire/core/di/cv_providers.dart';
 import 'package:gully_umpire/core/di/data_providers.dart';
 import 'package:gully_umpire/core/di/live_providers.dart';
+import 'package:gully_umpire/core/di/replay_providers.dart';
 import 'package:gully_umpire/core/widgets/async_body.dart';
 import 'package:gully_umpire/core/widgets/dialogs.dart';
 import 'package:gully_umpire/core/widgets/empty_state.dart';
@@ -29,6 +30,7 @@ import 'package:gully_umpire/cv/scene/scan_readiness.dart';
 import 'package:gully_umpire/data/replays/replay_store.dart';
 import 'package:gully_umpire/data/repositories/repository_inputs.dart';
 import 'package:gully_umpire/domain/aggregates/match_bundle.dart';
+import 'package:gully_umpire/domain/decisions/delivery_decision_type.dart';
 import 'package:gully_umpire/domain/models/models.dart';
 import 'package:gully_umpire/domain/scoring/scoring.dart';
 import 'package:gully_umpire/features/live_camera/live_inputs_builder.dart';
@@ -70,7 +72,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
 
   /// The replay file that goes with [_analysis] (kept on the phone until the ball is scored).
   String? _replayId;
-  String? _lastRecordedDeliveryId;
+  ReplayStore? _replayStore;
 
   /// The ball that is bowled (read in `build`, used by the helpers that build the camera panel).
   ball_kind.BallKind _ball = ball_kind.BallKind.cricketBall;
@@ -81,6 +83,11 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
   @override
   void dispose() {
     _cancel.cancel();
+    final String? pendingReplay = _replayId;
+    final ReplayStore? store = _replayStore;
+    if (pendingReplay != null && store != null) {
+      unawaited(store.delete(pendingReplay));
+    }
     super.dispose();
   }
 
@@ -279,7 +286,6 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
         return;
       }
       setState(() {
-        _lastRecordedDeliveryId = saved.id;
         _choices = const LiveChoices();
         _analysis = null;
         _replayId = null;
@@ -295,9 +301,11 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
             behavior: SnackBarBehavior.floating,
             action: SnackBarAction(
               label: 'REVIEW',
-              textColor: AppColors.pitchGreen,
+              textColor: AppColors.brandPrimary,
               onPressed: () {
-                context.push(Routes.review(widget.matchId, saved.id));
+                if (mounted) {
+                  context.push(Routes.review(widget.matchId, saved.id));
+                }
               },
             ),
           ),
@@ -466,6 +474,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
   Future<void> _keepReplay(LiveDeliveryResult result) async {
     final Uint8List? bytes = result.replay;
     final ReplayStore? store = ref.read(replayStoreProvider);
+    _replayStore = store;
     // The ball before this one was never scored: its replay is not needed any more.
     await _dropPendingReplay();
     if (bytes == null || store == null) {
@@ -500,6 +509,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
   Future<void> _attachReplay(String replayId, String deliveryId) async {
     try {
       await ref.read(replayStoreProvider)?.attachDelivery(replayId, deliveryId);
+      ref.invalidate(replayLookupProvider(deliveryId));
       ref.read(replayUploaderProvider)?.kick();
     } on Object catch (error) {
       // The ball is saved; only its replay link is missing.
@@ -674,7 +684,8 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     final InningsProgress progress = board.progress;
     final InningsEndReason? endReason = progress.endReason;
     final bool ended = progress.shouldClose;
-    final bool padEnabled = readiness.canScore && !ended && !_busy && !_analysing;
+    final bool padEnabled =
+        readiness.canScore && !board.progress.shouldClose && !_busy && !_analysing;
 
     final List<Widget> children = <Widget>[
       ScoreboardCard(board: board),
@@ -698,12 +709,9 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
       ]);
     }
 
-    children.add(BattersCard(board: board, readiness: readiness));
-
     if (!ended) {
       if (readiness.missing.isNotEmpty) {
         children
-          ..add(const SizedBox(height: AppSpacing.md))
           ..add(
             RequirementsCard(
               missing: readiness.missing,
@@ -711,9 +719,53 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
               onChooseBatter: () => unawaited(_chooseIncomingBatter(board)),
               onChooseBowler: () => unawaited(_chooseBowler(board)),
             ),
-          );
+          )
+          ..add(const SizedBox(height: AppSpacing.md));
       }
 
+      final Widget? assistant = _assistantSection(bundle, board, readiness, engine);
+      if (assistant != null) {
+        children
+          ..add(assistant)
+          ..add(const SizedBox(height: AppSpacing.md));
+      }
+    }
+
+    final Delivery? lastActive = board.lastActiveBall;
+    children.add(
+      OverStrip(
+        labels: board.overLabels,
+        showingCompletedOver: progress.isShowingCompletedOver,
+        onBallTap: (int index) {
+          final List<Delivery> overDeliveries = progress.overDeliveries;
+          if (index >= 0 && index < overDeliveries.length) {
+            context.push(Routes.review(bundle.match.id, overDeliveries[index].id));
+          }
+        },
+      ),
+    );
+
+    if (lastActive != null) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.xs),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.analytics_outlined, size: 18),
+              label: Text('Review last ball (${ballLabel(lastActive)})'),
+              onPressed: () => context.push(Routes.review(bundle.match.id, lastActive.id)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    children
+      ..add(const SizedBox(height: AppSpacing.md))
+      ..add(BattersCard(board: board, readiness: readiness));
+
+    if (!ended) {
       final List<Widget> changes = <Widget>[
         if (_choices.openerStrikerId != null && progress.setup == null)
           TextButton(
@@ -750,47 +802,6 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
       }
     }
 
-    final Delivery? lastActive = board.lastActiveBall;
-    children
-      ..add(const SizedBox(height: AppSpacing.lg))
-      ..add(
-        OverStrip(
-          labels: board.overLabels,
-          showingCompletedOver: progress.isShowingCompletedOver,
-          onBallTap: (int index) {
-            final List<Delivery> overDeliveries = progress.overDeliveries;
-            if (index >= 0 && index < overDeliveries.length) {
-              context.push(Routes.review(bundle.match.id, overDeliveries[index].id));
-            }
-          },
-        ),
-      );
-
-    if (lastActive != null) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.xs),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              icon: const Icon(Icons.analytics_outlined, size: 18),
-              label: Text('Review last ball (${ballLabel(lastActive)})'),
-              onPressed: () => context.push(Routes.review(bundle.match.id, lastActive.id)),
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (!ended) {
-      final Widget? assistant = _assistantSection(bundle, readiness, engine);
-      if (assistant != null) {
-        children
-          ..add(const SizedBox(height: AppSpacing.lg))
-          ..add(assistant);
-      }
-    }
-
     return Column(
       children: <Widget>[
         Expanded(child: ScreenBody(children: children)),
@@ -807,16 +818,25 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     );
   }
 
-  Widget? _assistantSection(MatchBundle bundle, LiveReadiness readiness, CvEngine engine) {
+  Widget? _assistantSection(
+    MatchBundle bundle,
+    LiveBoard board,
+    LiveReadiness readiness,
+    CvEngine engine,
+  ) {
     if (!engine.isAvailable) {
       return null;
     }
     final DeliveryAnalysis? analysis = _analysis;
+    final bool padEnabled =
+        readiness.canScore && !board.progress.shouldClose && !_busy && !_analysing;
     final Widget? result = analysis == null
         ? null
         : UmpireSuggestionCard(
             analysis: analysis,
             onApply: (ExtraType type) => unawaited(_onExtra(type)),
+            onConfirmLegal: padEnabled ? () => unawaited(_record(runs: 0)) : null,
+            onRecordWicket: padEnabled ? () => unawaited(_onWicket()) : null,
             onDismiss: () {
               setState(() => _analysis = null);
               unawaited(_dropPendingReplay());
@@ -828,7 +848,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           if (result != null) ...<Widget>[result, const SizedBox(height: AppSpacing.md)],
-          _liveCamera(bundle, readiness),
+          _liveCamera(bundle, board, readiness),
         ],
       );
     }
@@ -848,8 +868,33 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     return null;
   }
 
+  int _bouncersInCurrentOver(MatchBundle bundle, InningsProgress progress) {
+    if (progress.isShowingCompletedOver) {
+      return 0;
+    }
+    int count = 0;
+    for (final Delivery delivery in progress.overDeliveries) {
+      for (final DecisionRecord decision in bundle.decisionsOf(delivery.id)) {
+        if (decision.decisionType != DeliveryDecisionType.noBallHeight) {
+          continue;
+        }
+        final Map<String, Object?>? evidence = decision.evidence;
+        if (evidence == null || evidence['bounced'] != true) {
+          continue;
+        }
+        final Object? heightRaw = evidence['ball_height_m'];
+        final Object? shoulderRaw = evidence['shoulder_m'];
+        if (heightRaw is num && shoulderRaw is num && heightRaw.toDouble() > shoulderRaw.toDouble()) {
+          count++;
+        }
+        break;
+      }
+    }
+    return count;
+  }
+
   /// The umpire camera, or an invitation to mark the stumps first.
-  Widget _liveCamera(MatchBundle bundle, LiveReadiness readiness) {
+  Widget _liveCamera(MatchBundle bundle, LiveBoard board, LiveReadiness readiness) {
     if (bundle.activeWicket == null) {
       return _MarkStumpsCard(onMark: () => unawaited(_markStumps()));
     }
@@ -860,6 +905,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
       config: ref.read(appConfigProvider),
       ballKind: _ball,
       cameraToBatterFeet: _distanceFeet,
+      bouncersBowledThisOver: _bouncersInCurrentOver(bundle, board.progress),
     );
     return LiveCameraPanel(
       matchId: widget.matchId,
@@ -946,7 +992,7 @@ class _SimulatorCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                const Icon(Icons.sports, color: AppColors.pitchGreen),
+                const Icon(Icons.sports, color: AppColors.brandPrimary),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
@@ -996,7 +1042,7 @@ class _MarkStumpsCard extends StatelessWidget {
           children: <Widget>[
             Row(
               children: <Widget>[
-                const Icon(Icons.videocam_outlined, color: AppColors.pitchGreen),
+                const Icon(Icons.videocam_outlined, color: AppColors.brandPrimary),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(

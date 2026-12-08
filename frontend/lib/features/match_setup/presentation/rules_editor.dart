@@ -72,17 +72,43 @@ class RulesEditor extends StatelessWidget {
                   ? (bool value) => onChanged(rules.copyWith(bouncedAboveShoulderIsNoBall: value))
                   : null,
             ),
+            const SizedBox(height: AppSpacing.xs),
+            Text('Shoulder bouncers allowed per over', style: text.titleSmall),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: <Widget>[
+                for (final (int? limit, String label) in const <(int?, String)>[
+                  (null, 'No limit'),
+                  (1, '1 per over'),
+                  (2, '2 per over'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: rules.maxBouncersPerOver == limit,
+                    onSelected: rules.noBallEnabled
+                        ? (_) => onChanged(
+                              limit == null
+                                  ? rules.copyWith(clearMaxBouncers: true)
+                                  : rules.copyWith(maxBouncersPerOver: limit),
+                            )
+                        : null,
+                  ),
+              ],
+            ),
             if (showEdgeReview)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Edge review (experimental)'),
+                title: const Text('UltraEdge review'),
+                subtitle: const Text('Bat-ball sound & deflection detection'),
                 value: rules.edgeReviewEnabled,
                 onChanged: (bool value) => onChanged(rules.copyWith(edgeReviewEnabled: value)),
               ),
             if (showLbwReview)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('LBW and wicket-hit review (experimental)'),
+                title: const Text('LBW & 3D wicket-hit review'),
+                subtitle: const Text('3D ball-tracking path & Law 36 LBW projection'),
                 value: rules.lbwReviewEnabled,
                 onChanged: (bool value) => onChanged(rules.copyWith(lbwReviewEnabled: value)),
               ),

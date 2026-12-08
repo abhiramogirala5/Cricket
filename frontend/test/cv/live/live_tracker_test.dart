@@ -533,5 +533,37 @@ void main() {
       expect(captureIndexes(reports), isEmpty);
       expect(everTracking(reports), isFalse);
     });
+
+    test('a bowled delivery that is batted back toward the camera is still captured', () {
+      final LiveTracker tracker = LiveTracker();
+      // Approaches stumps smoothly (frames 12..26, diameter shrinks 12->7),
+      // then edges/deflects off the bat toward the camera (diameter grows 7->11).
+      final List<LiveFrameReport> reports = feed(tracker, 75, (int i) {
+        if (i < 12 || i >= 34) {
+          return SyntheticScene.frame(i);
+        }
+        if (i <= 26) {
+          return SyntheticScene.frame(
+            i,
+            discs: <SceneDisc>[SyntheticScene.ball(i - 12, 15, speed: 5, startDiameter: 12, endDiameter: 7)],
+          );
+        }
+        final int r = i - 26;
+        final SceneDisc peak = SyntheticScene.ball(14, 15, speed: 5, startDiameter: 12, endDiameter: 7);
+        return SyntheticScene.frame(
+          i,
+          discs: <SceneDisc>[
+            SceneDisc(
+              cx: peak.cx + r * 3,
+              cy: peak.cy - r,
+              diameter: 7 + (r * 4) ~/ 7,
+              value: 230,
+            ),
+          ],
+        );
+      });
+
+      expect(captureIndexes(reports), isNotEmpty);
+    });
   });
 }

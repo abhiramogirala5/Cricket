@@ -27,96 +27,71 @@ void main() {
   }
 
   group('nextMatchStep before the toss', () {
-    test('suggests the scan when it is available and has not been done', () {
+    test('does the toss first even when scan is available', () {
       final MatchStep step = nextMatchStep(beforeInnings(), scanAvailable: true);
-      expect(step.kind, MatchStepKind.scan);
-      expect(step.label, 'Scan the pitch');
-    });
-
-    test('goes straight to the toss when the scan is not available', () {
-      final MatchStep step = nextMatchStep(beforeInnings(), scanAvailable: false);
       expect(step.kind, MatchStepKind.toss);
       expect(step.label, 'Do the toss');
     });
 
-    test('goes to the toss once a scan has been saved', () {
-      final MatchStep step = nextMatchStep(
-        beforeInnings(scans: <SceneScan>[sampleScan]),
-        scanAvailable: true,
-      );
+    test('goes to the toss when the scan is not available', () {
+      final MatchStep step = nextMatchStep(beforeInnings(), scanAvailable: false);
       expect(step.kind, MatchStepKind.toss);
-    });
-
-    test('goes to the toss once an active wicket has been saved', () {
-      final MatchStep step = nextMatchStep(
-        beforeInnings(wickets: <WicketDetection>[sampleWicket]),
-        scanAvailable: true,
-      );
-      expect(step.kind, MatchStepKind.toss);
-    });
-
-    test('an old inactive wicket alone does not count as a scan', () {
-      final MatchStep step = nextMatchStep(
-        beforeInnings(wickets: <WicketDetection>[sampleWicket.copyWith(isActive: false)]),
-        scanAvailable: true,
-      );
-      expect(step.kind, MatchStepKind.scan);
+      expect(step.label, 'Do the toss');
     });
   });
 
-  group('nextMatchStep with the live camera (the stumps are marked by hand)', () {
-    test('asks the umpire to mark the stumps instead of scanning the pitch', () {
-      final MatchStep step = nextMatchStep(beforeInnings(), scanAvailable: true, markByHand: true);
+  group('nextMatchStep after the toss, before innings', () {
+    test('suggests the scan when it is available and has not been done', () {
+      final MatchStep step = nextMatchStep(
+        beforeInnings(toss: sampleToss),
+        scanAvailable: true,
+      );
+      expect(step.kind, MatchStepKind.scan);
+      expect(step.label, 'Scan the pitch');
+    });
 
+    test('asks the umpire to mark the stumps with the live camera', () {
+      final MatchStep step = nextMatchStep(
+        beforeInnings(toss: sampleToss),
+        scanAvailable: true,
+        markByHand: true,
+      );
       expect(step.kind, MatchStepKind.scan);
       expect(step.label, 'Mark the stumps');
       expect(step.hint, contains('stumps'));
       expect(step.hint, contains('score by hand'));
-      expect(step.label, isNot('Scan the pitch'));
     });
 
-    test('the plain scan keeps its own words', () {
-      final MatchStep scan = nextMatchStep(beforeInnings(), scanAvailable: true);
-
-      expect(scan.label, 'Scan the pitch');
-      expect(scan.hint, contains('assistant'));
-    });
-
-    test('goes to the toss once the stumps are marked, like after a scan', () {
-      expect(
-        nextMatchStep(
-          beforeInnings(wickets: <WicketDetection>[sampleWicket]),
-          scanAvailable: true,
-          markByHand: true,
-        ).kind,
-        MatchStepKind.toss,
+    test('goes straight to first innings once a scan has been saved', () {
+      final MatchStep step = nextMatchStep(
+        beforeInnings(toss: sampleToss, scans: <SceneScan>[sampleScan]),
+        scanAvailable: true,
       );
-      expect(
-        nextMatchStep(
-          beforeInnings(scans: <SceneScan>[sampleScan]),
-          scanAvailable: true,
-          markByHand: true,
-        ).kind,
-        MatchStepKind.toss,
+      expect(step.kind, MatchStepKind.startFirstInnings);
+      expect(step.battingTeamId, 'team-a');
+    });
+
+    test('goes straight to first innings once an active wicket has been saved', () {
+      final MatchStep step = nextMatchStep(
+        beforeInnings(toss: sampleToss, wickets: <WicketDetection>[sampleWicket]),
+        scanAvailable: true,
+        markByHand: true,
       );
+      expect(step.kind, MatchStepKind.startFirstInnings);
     });
 
-    test('goes straight to the toss when the assistant is not available at all', () {
-      final MatchStep step = nextMatchStep(beforeInnings(), scanAvailable: false, markByHand: true);
-
-      expect(step.kind, MatchStepKind.toss);
-    });
-
-    test('changes nothing after the toss or once scoring has started', () {
-      expect(
-        nextMatchStep(makeBundle(), scanAvailable: true, markByHand: true),
-        nextMatchStep(makeBundle(), scanAvailable: true),
+    test('an old inactive wicket alone does not count as a scan', () {
+      final MatchStep step = nextMatchStep(
+        beforeInnings(
+          toss: sampleToss,
+          wickets: <WicketDetection>[sampleWicket.copyWith(isActive: false)],
+        ),
+        scanAvailable: true,
       );
+      expect(step.kind, MatchStepKind.scan);
     });
-  });
 
-  group('nextMatchStep after the toss', () {
-    test('starts the first innings with the team that bats', () {
+    test('starts the first innings with the team that bats when scan is unavailable', () {
       // sampleToss: team-b won and chose to bowl, so team-a (Reds) bats.
       final MatchStep step = nextMatchStep(
         beforeInnings(toss: sampleToss),
@@ -154,6 +129,13 @@ void main() {
       final Toss toss = sampleToss.copyWith(winnerTeamId: 'someone-else');
       final MatchStep step = nextMatchStep(beforeInnings(toss: toss), scanAvailable: false);
       expect(step.kind, MatchStepKind.toss);
+    });
+
+    test('changes nothing once scoring has started', () {
+      expect(
+        nextMatchStep(makeBundle(), scanAvailable: true, markByHand: true),
+        nextMatchStep(makeBundle(), scanAvailable: true),
+      );
     });
   });
 

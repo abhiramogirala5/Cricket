@@ -176,15 +176,15 @@ void main() {
       Point2D(0.46, 0.65),
     ]); // heightNorm = 0.16
 
-    test('accurately identifies standing upright height with stance flex compensation', () {
-      // 0.36 norm batter height vs 0.16 norm stumps -> stance = 1.60 m -> standing = 1.778 m
+    test('accurately identifies standing upright height without double crouch compensation', () {
+      // 0.36 upright-normalized batter height vs 0.16 norm stumps -> (0.36 / 0.16) * 0.7112 = 1.6002 m
       final double? heightM = estimateOpticalBatsmanHeightM(
         batterHeightNorm: 0.36,
         wicket: standardStumps,
         family: WicketFamily.traditionalStumps,
       );
       expect(heightM, isNotNull);
-      expect(heightM!, closeTo(1.778, 0.01));
+      expect(heightM!, closeTo(1.6002, 0.01));
     });
 
     test('returns null when batter is too small or invalid', () {

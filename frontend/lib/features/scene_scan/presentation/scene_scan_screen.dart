@@ -149,7 +149,7 @@ class _SceneScanScreenState extends ConsumerState<SceneScanScreen> {
       if (!mounted) {
         return;
       }
-      context.pushReplacement(Routes.toss(widget.matchId));
+      _continueAfterScan();
     } on Object catch (error) {
       if (!mounted) {
         return;
@@ -161,8 +161,17 @@ class _SceneScanScreenState extends ConsumerState<SceneScanScreen> {
     }
   }
 
+  void _continueAfterScan() {
+    final MatchBundle? bundle = ref.read(matchBundleProvider(widget.matchId)).valueOrNull;
+    if (bundle != null && bundle.toss == null) {
+      context.pushReplacement(Routes.toss(widget.matchId));
+      return;
+    }
+    _close();
+  }
+
   void _skip() {
-    context.pushReplacement(Routes.toss(widget.matchId));
+    _continueAfterScan();
   }
 
   void _close() {
@@ -190,15 +199,15 @@ class _SceneScanScreenState extends ConsumerState<SceneScanScreen> {
               onAction: _close,
             );
           }
-          // Marking the stumps again in the middle of a match goes back to the scoring page; before
-          // the match it goes on to the toss.
+          // Marking the stumps again during live play or after toss returns to the previous page;
+          // if the toss has not happened yet, continue to the toss.
           final bool duringPlay = bundle.match.status == MatchStatus.live;
           return StumpMarkingView(
             key: ValueKey<String>(bundle.match.id),
             bundle: bundle,
-            onSaved: duringPlay ? _close : _skip,
+            onSaved: duringPlay ? _close : _continueAfterScan,
             onClose: _close,
-            onSkip: duringPlay ? null : _skip,
+            onSkip: duringPlay ? null : _continueAfterScan,
           );
         },
       ),

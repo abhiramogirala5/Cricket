@@ -102,6 +102,10 @@ def create_app(
     app.state.auth_rate_limiter = SlidingWindowRateLimiter(
         settings.rate_limit_auth_requests, settings.rate_limit_auth_window_seconds
     )
+    app.state.login_failure_limiter = SlidingWindowRateLimiter(
+        settings.rate_limit_login_failures_per_account,
+        settings.rate_limit_login_failure_window_seconds,
+    )
 
     register_exception_handlers(app)
 

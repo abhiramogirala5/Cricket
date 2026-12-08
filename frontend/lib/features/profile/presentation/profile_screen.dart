@@ -142,7 +142,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           const SectionHeader('Your cricket'),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.groups_outlined, color: AppColors.pitchGreen),
+              leading: const Icon(Icons.groups_outlined, color: AppColors.brandPrimary),
               title: const Text('Saved players'),
               subtitle: const Text('Names, batting hand and height'),
               trailing: const Icon(Icons.chevron_right),
@@ -157,7 +157,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SizedBox(height: AppSpacing.sm),
             Card(
               child: ListTile(
-                leading: const Icon(Icons.cloud_download_outlined, color: AppColors.pitchGreen),
+                leading: const Icon(Icons.cloud_download_outlined, color: AppColors.brandPrimary),
                 title: const Text('Get my matches from the server'),
                 subtitle: const Text('Useful on a new phone. Nothing on this phone is replaced.'),
                 trailing: _restoring
@@ -247,7 +247,7 @@ class _AccountCard extends StatelessWidget {
           children: <Widget>[
             CircleAvatar(
               radius: 28,
-              backgroundColor: AppColors.pitchGreen,
+              backgroundColor: AppColors.brandPrimary,
               foregroundColor: Colors.white,
               child: Text(
                 user.initials,
@@ -298,7 +298,7 @@ class _LocalModeCard extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Icon(Icons.phone_android, color: AppColors.pitchGreen),
+            const Icon(Icons.phone_android, color: AppColors.brandPrimary),
             const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Column(

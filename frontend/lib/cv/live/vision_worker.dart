@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -190,7 +191,7 @@ final class VisionWorker {
   SendPort? _commands;
   final Completer<void> _ready = Completer<void>();
 
-  final List<int> _offerTimes = <int>[];
+  final ListQueue<int> _offerTimes = ListQueue<int>();
   double _latencyMs = 0;
   int _inFlight = 0;
   int _lastActivityMs = 0;
@@ -365,7 +366,7 @@ final class VisionWorker {
       _inFlight -= 1;
     }
     if (_offerTimes.isNotEmpty) {
-      final int waited = now - _offerTimes.removeAt(0);
+      final int waited = now - _offerTimes.removeFirst();
       _latencyMs = _processed <= 1 ? waited.toDouble() : _latencyMs * 0.9 + waited * 0.1;
     }
     _lastActivityMs = now;

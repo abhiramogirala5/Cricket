@@ -84,6 +84,80 @@ void main() {
       final Picture picture = recorder.endRecording();
       expect(picture, isNotNull);
     });
+
+    test('paints animated 3D Hawk-Eye at different flight progress points', () {
+      final List<PathPoint> points = <PathPoint>[
+        const PathPoint(timeMs: 0, x: 0.50, y: 0.85, confidence: 0.9),
+        const PathPoint(timeMs: 50, x: 0.51, y: 0.70, confidence: 0.92),
+        const PathPoint(timeMs: 100, x: 0.51, y: 0.55, confidence: 0.88),
+        const PathPoint(timeMs: 150, x: 0.50, y: 0.45, confidence: 0.85),
+      ];
+
+      for (final double progress in <double>[0.0, 0.35, 0.75, 1.0]) {
+        final HawkEye3DPainter painter = HawkEye3DPainter(
+          points: points,
+          wicketOutline: const <Offset>[],
+          flightProgress: progress,
+          viewMode: 0,
+        );
+        final PictureRecorder recorder = PictureRecorder();
+        final Canvas canvas = Canvas(recorder);
+        painter.paint(canvas, const Size(400, 300));
+        expect(recorder.endRecording(), isNotNull);
+      }
+    });
+
+    test('paints Side Elevation arc and Top-Down Pitch Map views without error', () {
+      final List<PathPoint> points = <PathPoint>[
+        const PathPoint(timeMs: 0, x: 0.50, y: 0.85, confidence: 0.9),
+        const PathPoint(timeMs: 100, x: 0.52, y: 0.45, confidence: 0.85),
+      ];
+
+      // Side Arc (viewMode 1)
+      final HawkEye3DPainter sidePainter = HawkEye3DPainter(
+        points: points,
+        wicketOutline: const <Offset>[],
+        flightProgress: 0.8,
+        viewMode: 1,
+      );
+      final PictureRecorder rec1 = PictureRecorder();
+      sidePainter.paint(Canvas(rec1), const Size(400, 300));
+      expect(rec1.endRecording(), isNotNull);
+
+      // Pitch Map (viewMode 2)
+      final HawkEye3DPainter mapPainter = HawkEye3DPainter(
+        points: points,
+        wicketOutline: const <Offset>[],
+        flightProgress: 0.8,
+        viewMode: 2,
+      );
+      final PictureRecorder rec2 = PictureRecorder();
+      mapPainter.paint(Canvas(rec2), const Size(400, 300));
+      expect(rec2.endRecording(), isNotNull);
+    });
+
+    test('shouldRepaint returns true when flightProgress or viewMode changes', () {
+      const HawkEye3DPainter p1 = HawkEye3DPainter(
+        points: <PathPoint>[],
+        wicketOutline: <Offset>[],
+        flightProgress: 0.5,
+        viewMode: 0,
+      );
+      const HawkEye3DPainter p2 = HawkEye3DPainter(
+        points: <PathPoint>[],
+        wicketOutline: <Offset>[],
+        flightProgress: 0.9,
+        viewMode: 0,
+      );
+      const HawkEye3DPainter p3 = HawkEye3DPainter(
+        points: <PathPoint>[],
+        wicketOutline: <Offset>[],
+        flightProgress: 0.5,
+        viewMode: 1,
+      );
+      expect(p1.shouldRepaint(p2), isTrue);
+      expect(p1.shouldRepaint(p3), isTrue);
+    });
   });
 
   group('BallPathPainter', () {

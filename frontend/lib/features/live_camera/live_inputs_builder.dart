@@ -6,6 +6,9 @@ import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/cv/pipelines/pipelines.dart';
 import 'package:gully_umpire/cv/util/length_units.dart';
 import 'package:gully_umpire/domain/aggregates/match_bundle.dart';
+import 'package:gully_umpire/domain/models/enums.dart';
+import 'package:gully_umpire/domain/models/match_player.dart';
+import 'package:gully_umpire/domain/models/player.dart';
 import 'package:gully_umpire/features/umpiring/umpiring_mappers.dart';
 
 /// What the live camera needs to know about the match right now: the rules, the height of the
@@ -21,18 +24,25 @@ LiveInputs liveInputsFor({
   required AppConfig config,
   required BallKind ballKind,
   double? cameraToBatterFeet,
+  int bouncersBowledThisOver = 0,
 }) {
   final WicketTarget? target = wicketTargetFrom(bundle.activeWicket);
   final Polygon? outline = target?.polygon;
+  final MatchPlayer? matchPlayer = strikerId == null ? null : bundle.matchPlayerById(strikerId);
+  final Player? player = strikerId == null ? null : bundle.playerById(strikerId);
+  final int? declaredCm = matchPlayer?.declaredHeightCm ?? player?.declaredHeightCm;
+  final BattingHand hand = matchPlayer?.battingHand != null && matchPlayer!.battingHand != BattingHand.unknown
+      ? matchPlayer.battingHand
+      : (player?.battingHand ?? BattingHand.unknown);
   return LiveInputs(
     policy: policy,
     rules: umpiringRulesFor(bundle.rules, config),
     batsmanHeightM: strikerId == null
         ? defaultBatsmanHeightM
-        : batsmanHeightMetres(
-            matchPlayer: bundle.matchPlayerById(strikerId),
-            player: bundle.playerById(strikerId),
-          ),
+        : batsmanHeightMetres(matchPlayer: matchPlayer, player: player),
+    hasDeclaredHeight: declaredCm != null && declaredCm > 0,
+    battingHand: hand,
+    bouncersBowledThisOver: bouncersBowledThisOver,
     ballKind: ballKind,
     wicket: outline,
     wicketConfidence: target?.confidence ?? 0.9,

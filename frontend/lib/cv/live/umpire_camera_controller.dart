@@ -103,21 +103,24 @@ final class UmpireCameraController extends ChangeNotifier {
   /// One result per delivery that was followed.
   Stream<LiveDeliveryResult> get results => _results.stream;
 
-  /// Runs optical computer vision to detect the true physical boundaries of stumps / chairs.
+  /// Runs optical computer vision to detect the true physical boundaries of stumps / chairs / bricks.
   OpticalWicketResult detectOrRefineWicket({
     Point2D? searchCenter,
     WicketFamily family = WicketFamily.traditionalStumps,
     double? targetDistanceFeet,
     double zoom = 1.0,
     bool isCentroid = false,
+    Point2D? batterGroundPoint,
+    double? batterHeightNorm,
+    bool inferFamily = false,
   }) {
     final LiveSessionPort? session = _session;
     if (session == null) {
       return OpticalWicketResult(
         corners: smartWicketCorners(
           family: family,
-          centerX: searchCenter?.x ?? 0.50,
-          groundY: searchCenter?.y ?? 0.65,
+          centerX: searchCenter?.x ?? batterGroundPoint?.x ?? 0.50,
+          groundY: searchCenter?.y ?? batterGroundPoint?.y ?? 0.65,
           targetDistanceFeet: targetDistanceFeet,
           zoom: zoom,
           isCentroid: isCentroid,
@@ -134,6 +137,9 @@ final class UmpireCameraController extends ChangeNotifier {
       targetDistanceFeet: targetDistanceFeet,
       zoom: zoom,
       isCentroid: isCentroid,
+      batterGroundPoint: batterGroundPoint,
+      batterHeightNorm: batterHeightNorm,
+      inferFamily: inferFamily,
     );
   }
 

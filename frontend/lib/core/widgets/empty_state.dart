@@ -32,10 +32,10 @@ class EmptyState extends StatelessWidget {
               width: 72,
               height: 72,
               decoration: const BoxDecoration(
-                color: AppColors.grassTint,
+                color: AppColors.brandTint,
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 36, color: AppColors.pitchGreen),
+              child: Icon(icon, size: 36, color: AppColors.brandPrimary),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(title, style: text.titleMedium, textAlign: TextAlign.center),

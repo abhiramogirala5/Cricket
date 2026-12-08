@@ -71,10 +71,12 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
   DistanceEntry _distance = DistanceEntry.empty;
   bool _userEditedDistance = false;
   bool _isAutoCalculated = false;
+  bool _userSelectedFamily = false;
   final Stopwatch _clock = Stopwatch()..start();
   int? _activeCorner;
   bool _draggingShape = false;
   bool _saving = false;
+  bool _leaving = false;
   String? _error;
 
   @override
@@ -84,6 +86,7 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
     final List<Point2D>? known = existing?.polygon.vertices;
     _corners = known != null && known.length == 4 ? List<Point2D>.of(known) : defaultWicketCorners();
     _family = existing?.family ?? WicketFamily.traditionalStumps;
+    _userSelectedFamily = existing != null;
     _controller = UmpireCameraController(
       openCamera: ref.read(frameSourceOpenerProvider),
       openSession: ref.read(liveSessionOpenerProvider),
@@ -179,18 +182,26 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
   void _autoDetectWicket() {
     final LiveSessionStatus status = _controller.status;
     final bool hasPose = status.poseSeen && status.batterGroundPoint != null;
-    final double currentDist = _distance.isValid ? _distance.feet! : 66.0;
+    // Only use a distance prior when the umpire explicitly entered one; ignore the bogus
+    // initial distance derived from defaultWicketCorners() before a real target is locked.
+    final double? userDist = (_userEditedDistance && _distance.isValid) ? _distance.feet : null;
 
-    // If batter pose is visible, anchor near the batter crease; otherwise scan the pitch corridor
-    final Point2D? searchCenter = hasPose ? status.batterGroundPoint : null;
+    // Pass searchCenter: null so OpticalWicketTracker scans the full batter-aligned corridor
+    // (including both sides flanking the batter's stance) instead of locking an 8px window on
+    // top of the batter's shoes.
     final OpticalWicketResult optical = _controller.detectOrRefineWicket(
-      searchCenter: searchCenter,
+      searchCenter: null,
       family: _family,
-      targetDistanceFeet: currentDist,
+      targetDistanceFeet: userDist,
       zoom: _controller.zoom,
       isCentroid: false,
+      batterGroundPoint: status.batterGroundPoint,
+      batterHeightNorm: status.batterHeightNorm,
+      inferFamily: !_userSelectedFamily,
     );
 
+    final WicketFamily resolvedFamily =
+        (!_userSelectedFamily && optical.isOpticallyRefined) ? optical.family : _family;
     final List<Point2D> finalCorners;
     if (optical.isOpticallyRefined) {
       finalCorners = optical.corners;
@@ -199,8 +210,8 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
         batterGroundPoint: status.batterGroundPoint,
         batterHeightNorm: status.batterHeightNorm,
         candidates: status.candidates,
-        family: _family,
-        targetDistanceFeet: currentDist,
+        family: resolvedFamily,
+        targetDistanceFeet: userDist,
         zoom: _controller.zoom,
       );
     } else {
@@ -208,6 +219,7 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
     }
 
     setState(() {
+      _family = resolvedFamily;
       _corners = finalCorners;
       _userEditedDistance = false;
     });
@@ -218,42 +230,15 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
 
     if (mounted) {
       final String msg = optical.isOpticallyRefined
-          ? '🔒 Physical stumps detected (${_family.label})! Spatial motion tracking active.'
+          ? '🔒 ${resolvedFamily.label} detected (${(optical.confidence * 100).round()}%)! Spatial motion tracking active.'
           : (hasPose
-              ? '🔒 Wicket snapped to batter crease (${_family.label})! Spatial motion tracking active.'
-              : '🔒 Wicket locked for ${_family.label}. Spatial motion tracking active.');
+              ? '🔒 Wicket snapped to batter crease (${resolvedFamily.label})! Spatial motion tracking active.'
+              : '🔒 Wicket locked for ${resolvedFamily.label}. Spatial motion tracking active.');
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(msg),
           duration: const Duration(seconds: 3),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  void _applyPitchPreset(double feet) {
-    final List<Point2D> presetCorners = smartWicketCorners(
-      family: _family,
-      centerX: 0.50,
-      groundY: 0.65,
-      targetDistanceFeet: feet,
-      zoom: _controller.zoom,
-    );
-    setState(() {
-      _corners = presetCorners;
-      _distance = DistanceEntry.valid(feet);
-      _distanceText.text = distanceText(feet);
-      _userEditedDistance = false;
-      _isAutoCalculated = true;
-    });
-    _sendInputs();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Corners scaled for ${distanceText(feet)} ft pitch (${_family.label})'),
-          duration: const Duration(seconds: 2),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -315,18 +300,26 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
     if (nearestCorner(_corners, at, maxDistance: 0.08) != null) {
       return;
     }
-    final double currentDist = _distance.isValid ? _distance.feet! : 66.0;
+    final LiveSessionStatus status = _controller.status;
+    final double? userDist = (_userEditedDistance && _distance.isValid) ? _distance.feet : null;
 
-    // Optical computer vision: detect physical vertical edges & boundaries of stumps/chair!
+    // Optical computer vision: detect physical vertical edges & boundaries of stumps/chair/bricks!
     final OpticalWicketResult optical = _controller.detectOrRefineWicket(
       searchCenter: at,
       family: _family,
-      targetDistanceFeet: currentDist,
+      targetDistanceFeet: userDist,
       zoom: _controller.zoom,
       isCentroid: true,
+      batterGroundPoint: status.batterGroundPoint,
+      batterHeightNorm: status.batterHeightNorm,
+      inferFamily: !_userSelectedFamily,
     );
 
+    final WicketFamily resolvedFamily =
+        (!_userSelectedFamily && optical.isOpticallyRefined) ? optical.family : _family;
+
     setState(() {
+      _family = resolvedFamily;
       _corners = optical.corners;
       _userEditedDistance = false;
     });
@@ -338,8 +331,8 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
     if (mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       final String msg = optical.isOpticallyRefined
-          ? '🔒 Optical Lock: Physical stumps detected! Spatial motion tracking active.'
-          : '🔒 Locked onto ${_family.label}! Spatial motion tracking active.';
+          ? '🔒 Optical Lock: ${resolvedFamily.label} detected! Spatial motion tracking active.'
+          : '🔒 Locked onto ${resolvedFamily.label}! Spatial motion tracking active.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(msg),
@@ -353,9 +346,15 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
   // ---- Actions -----------------------------------------------------------------------------
 
   Future<void> _leave(VoidCallback after) async {
+    if (_leaving || _saving) {
+      return;
+    }
+    _leaving = true;
     await _controller.stop();
     if (mounted) {
       after();
+    } else {
+      _leaving = false;
     }
   }
 
@@ -441,167 +440,172 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
       _corners = status.lockedWicketCorners!;
     }
     final VoidCallback? skip = widget.onSkip;
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenPadding,
-            AppSpacing.sm,
-            AppSpacing.screenPadding,
-            AppSpacing.xxl,
-          ),
-          children: <Widget>[
-            Text(
-              'Mark the stumps',
-              style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              'Stand behind the bowler’s end and point the phone at the batter. '
-              'Tap directly on your stumps or chair to lock the box, or drag the amber corners. '
-              'Use zoom (1.5x / 2x) for distant pitches.',
-              style: text.bodyMedium?.copyWith(color: AppColors.inkMuted),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            ..._cameraArea(context, status),
-            if (running) ...<Widget>[
-              const SizedBox(height: AppSpacing.md),
-              _zoomControls(context),
-              const SizedBox(height: AppSpacing.md),
-              _framing(status),
-              const SizedBox(height: AppSpacing.lg),
-              Text('What is the wicket?', style: text.titleSmall),
-              const SizedBox(height: AppSpacing.xs),
-              Wrap(
-                spacing: AppSpacing.sm,
-                children: <Widget>[
-                  for (final WicketFamily family in WicketFamily.values)
-                    ChoiceChip(
-                      label: Text(family.label),
-                      selected: _family == family,
-                      onSelected: (_) {
-                        setState(() => _family = family);
-                        _autoUpdateDistance();
-                        _sendInputs();
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              Text('Which ball is bowled?', style: text.titleSmall),
-              const SizedBox(height: AppSpacing.xs),
-              Wrap(
-                spacing: AppSpacing.sm,
-                children: <Widget>[
-                  for (final BallKind kind in BallKind.values)
-                    ChoiceChip(
-                      label: Text(kind.label),
-                      selected: ball == kind,
-                      onSelected: (_) async {
-                        await ref.read(ballKindProvider.notifier).choose(kind);
-                        if (mounted) {
-                          _sendInputs();
-                        }
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                'The size of the ball is how the app works out how far away it is.',
-                style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              CameraDistanceField(
-                controller: _distanceText,
-                entry: _distance,
-                onChanged: _distanceChanged,
-                isAutoCalculated: _isAutoCalculated,
-                onAutoRecalculate: () {
-                  _userEditedDistance = false;
-                  _autoUpdateDistance();
-                },
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Wrap(
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.xs,
-                children: <Widget>[
-                  ActionChip(
-                    avatar: const Icon(Icons.straighten, size: 16),
-                    label: const Text('66 ft (Full match)'),
-                    onPressed: _saving ? null : () => _applyPitchPreset(66.0),
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.straighten, size: 16),
-                    label: const Text('50 ft (Medium)'),
-                    onPressed: _saving ? null : () => _applyPitchPreset(50.0),
-                  ),
-                  ActionChip(
-                    avatar: const Icon(Icons.straighten, size: 16),
-                    label: const Text('40 ft (Box/Gully)'),
-                    onPressed: _saving ? null : () => _applyPitchPreset(40.0),
-                  ),
-                ],
-              ),
-            ],
-            if (problem != null && running) ...<Widget>[
-              const SizedBox(height: AppSpacing.md),
-              MessageBanner(kind: BannerKind.warning, message: problem),
-            ],
-            if (_error != null) ...<Widget>[
-              const SizedBox(height: AppSpacing.md),
-              MessageBanner(kind: BannerKind.error, message: _error!),
-            ],
-            const SizedBox(height: AppSpacing.xl),
-            FilledButton(
-              onPressed: running && problem == null && _distance.isValid && !_saving
-                  ? () => unawaited(_confirm())
-                  : null,
-              child: _saving
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-                    )
-                  : const Text('Use these stumps'),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.auto_awesome, size: 18),
-                    onPressed: _saving ? null : _autoDetectWicket,
-                    label: const Text('Auto-detect wicket'),
-                  ),
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.screenPadding,
+                  AppSpacing.sm,
+                  AppSpacing.screenPadding,
+                  AppSpacing.lg,
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _saving
-                        ? null
-                        : () => setState(() {
-                              _corners = defaultWicketCorners();
+                children: <Widget>[
+                  Text(
+                    'Mark the stumps',
+                    style: text.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Tap your stumps, chair, or stones on screen — or press Auto-detect below.',
+                    style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  ..._cameraArea(context, status),
+                  if (running) ...<Widget>[
+                    const SizedBox(height: AppSpacing.sm),
+                    _zoomControls(context),
+                    const SizedBox(height: AppSpacing.sm),
+                    _framing(status),
+                    const SizedBox(height: AppSpacing.md),
+                    Text('What is the wicket?', style: text.titleSmall),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      children: <Widget>[
+                        for (final WicketFamily family in WicketFamily.values)
+                          ChoiceChip(
+                            label: Text(family.label),
+                            selected: _family == family,
+                            onSelected: (_) {
+                              setState(() {
+                                _family = family;
+                                _userSelectedFamily = true;
+                              });
                               _autoUpdateDistance();
-                            }),
-                    child: const Text('Reset corners'),
+                              _sendInputs();
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Text('Which ball is bowled?', style: text.titleSmall),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      children: <Widget>[
+                        for (final BallKind kind in BallKind.values)
+                          ChoiceChip(
+                            label: Text(kind.label),
+                            selected: ball == kind,
+                            onSelected: (_) async {
+                              await ref.read(ballKindProvider.notifier).choose(kind);
+                              if (mounted) {
+                                _sendInputs();
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      'The size of the ball is how the app works out how far away it is.',
+                      style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    CameraDistanceField(
+                      controller: _distanceText,
+                      entry: _distance,
+                      onChanged: _distanceChanged,
+                      isAutoCalculated: _isAutoCalculated,
+                      onAutoRecalculate: () {
+                        _userEditedDistance = false;
+                        _autoUpdateDistance();
+                      },
+                    ),
+                  ],
+                  if (problem != null && running) ...<Widget>[
+                    const SizedBox(height: AppSpacing.md),
+                    MessageBanner(kind: BannerKind.warning, message: problem),
+                  ],
+                  if (_error != null) ...<Widget>[
+                    const SizedBox(height: AppSpacing.md),
+                    MessageBanner(kind: BannerKind.error, message: _error!),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        Material(
+          color: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
+          elevation: 8,
+          child: SafeArea(
+            top: false,
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.auto_awesome, size: 18),
+                              onPressed: running && !_saving ? _autoDetectWicket : null,
+                              label: const Text('Auto-detect wicket'),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: running && problem == null && _distance.isValid && !_saving
+                                  ? () => unawaited(_confirm())
+                                  : null,
+                              child: _saving
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text('Use these stumps'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (skip != null)
+                        Center(
+                          child: TextButton(
+                            onPressed: _saving ? null : () => unawaited(_leave(skip)),
+                            child: const Text('Skip, I will score by hand'),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-            if (skip != null) ...<Widget>[
-              const SizedBox(height: AppSpacing.xs),
-              TextButton(
-                onPressed: _saving ? null : () => unawaited(_leave(skip)),
-                child: const Text('Skip, I will score by hand'),
               ),
-            ],
-          ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -631,16 +635,38 @@ class _StumpMarkingViewState extends ConsumerState<StumpMarkingView> {
       case CameraPhase.running:
         final bool ready = wicketCornersProblem(_corners) == null;
         return <Widget>[
-          Align(
-            alignment: Alignment.centerLeft,
-            child: StatusChip(
-              label: ready ? 'Stump corners placed' : 'Adjust corners to match wicket',
-            ),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: StatusChip(
+                    label: ready ? 'Stump corners placed' : 'Adjust corners to match wicket',
+                    foreground: ready ? AppColors.pitchGreenDark : AppColors.creaseAmberInk,
+                    background: ready ? AppColors.grassTint : AppColors.creaseAmberTint,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _saving
+                    ? null
+                    : () {
+                        _controller.unlockSpatialAnchor();
+                        setState(() {
+                          _corners = defaultWicketCorners();
+                          _userEditedDistance = false;
+                        });
+                        _autoUpdateDistance();
+                      },
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Reset corners'),
+              ),
+            ],
           ),
-          const SizedBox(height: AppSpacing.sm),
+          const SizedBox(height: AppSpacing.xs),
           CameraPreviewBox(
             source: _controller.source,
-            maxHeight: 420,
+            maxHeight: 280,
             currentZoom: _controller.zoom,
             onZoomSelected: (double z) async {
               await _controller.setZoom(z);

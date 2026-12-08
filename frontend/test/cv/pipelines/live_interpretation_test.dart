@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gully_umpire/cv/contracts/audio_impulse.dart';
 import 'package:gully_umpire/cv/device/device_policy.dart';
 import 'package:gully_umpire/cv/pipelines/ball_observation.dart';
 import 'package:gully_umpire/cv/pipelines/delivery_context.dart';
@@ -416,6 +417,65 @@ void main() {
       final DeliveryAnalysis analysis = await interpretWith(knockedSideways(), reviews: false);
 
       expect(analysis.contactMs, isNull);
+    });
+
+    test('runs acoustic UltraEdge fallback for a faint edge without sharp visual deflection', () async {
+      final List<BallObservation> obs = flight();
+      final DeliveryAnalysis analysis = await interpretDelivery(
+        observations: obs,
+        detectorRunTimes: timesOf(obs),
+        poses: standingBatter(),
+        aspectRatio: 0.5625,
+        context: DeliveryContext(
+          policy: DevicePolicy.live(DeviceProfile.high),
+          rules: const UmpiringRuleConfig(edgeReviewEnabled: true, lbwReviewEnabled: false),
+          batsmanHeightM: batterHeightM,
+          wicket: WicketTarget(polygon: wicketOutline(), confidence: 0.9),
+        ),
+        modelVersion: 'test-1',
+        isMock: false,
+        framesProcessed: 50,
+        impulseLookup: (int fromMs, int toMs) async => <AudioImpulse>[
+          if (fromMs <= 994 && toMs >= 994)
+            const AudioImpulse(
+              timestampMs: 994,
+              peakAmplitude: 0.45,
+              spectralCentroid: 2900,
+              impulseConfidence: 0.85,
+            ),
+        ],
+        config: DeliveryPipelineConfig.live(ballDiameterM: ballDiameterM),
+      );
+
+      expect(analysis.contactMs, 994);
+      final DeliveryDecision edge = decisionOf(analysis, DeliveryDecisionType.edge);
+      expect(edge.evidence['audio_available'], isTrue);
+      expect((edge.evidence['audio_score'] as num).toDouble(), greaterThan(0.5));
+    });
+
+    test('populates effective optical batsmanHeightM when height is not declared', () async {
+      final List<BallObservation> obs = flight();
+      final DeliveryAnalysis analysis = await interpretDelivery(
+        observations: obs,
+        detectorRunTimes: timesOf(obs),
+        poses: standingBatter(),
+        aspectRatio: 0.5625,
+        context: DeliveryContext(
+          policy: DevicePolicy.live(DeviceProfile.high),
+          rules: const UmpiringRuleConfig(),
+          batsmanHeightM: 1.70,
+          hasDeclaredHeight: false,
+          wicket: WicketTarget(polygon: wicketOutline(), confidence: 0.9),
+        ),
+        modelVersion: 'test-1',
+        isMock: false,
+        framesProcessed: 50,
+        config: DeliveryPipelineConfig.live(ballDiameterM: ballDiameterM),
+      );
+
+      expect(analysis.batsmanHeightM, isNotNull);
+      // standingBatter() heightNorm = 0.60, wicketOutline() height = 0.32 -> (0.60/0.32)*0.7112 = 1.3335 m
+      expect(analysis.batsmanHeightM!, closeTo((0.60 / 0.32) * 0.7112, 0.01));
     });
   });
 }

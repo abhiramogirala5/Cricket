@@ -21,6 +21,8 @@ import 'package:gully_umpire/cv/tracking/speed_estimator.dart';
 import 'package:gully_umpire/cv/util/math_utils.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision_type.dart';
+import 'package:gully_umpire/domain/decisions/wicket_family.dart';
+import 'package:gully_umpire/features/live_camera/camera_distance.dart';
 
 const String _reasonTrack = 'The ball was not tracked clearly enough.';
 const String _reasonBatter = 'The batter was not visible enough to measure.';
@@ -78,6 +80,7 @@ Future<DeliveryAnalysis> interpretDelivery({
     bool? bounced,
     double? ballHeightM,
     double? ballLateralM,
+    double? batsmanHeightM,
     int? bounceMs,
     int? contactMs,
     ReferencePlane? plane,
@@ -103,6 +106,7 @@ Future<DeliveryAnalysis> interpretDelivery({
       bounced: bounced,
       ballHeightM: ballHeightM,
       ballLateralM: ballLateralM,
+      batsmanHeightM: batsmanHeightM,
       notes: List<String>.unmodifiable(notes),
       observations: List<BallObservation>.unmodifiable(observations),
       bounceMs: bounceMs,
@@ -141,13 +145,28 @@ Future<DeliveryAnalysis> interpretDelivery({
   // MCC Law 41.7 requires upright stance at the crease; prioritize pre-flight/stance poses
   // before ball release so shot-making crouch/jump movements do not distort the reference plane.
   final int releaseTime = observations.isNotEmpty ? observations.first.timestampMs : 0;
-  final List<PoseSample> stancePoses =
+  final List<PoseSample> preRelease =
       poses.where((PoseSample p) => p.timestampMs <= releaseTime).toList();
+  final List<PoseSample> recentPreRelease = preRelease.length > 5
+      ? preRelease.sublist(preRelease.length - 5)
+      : preRelease;
   final List<PoseSample> referencePoses =
-      stancePoses.length >= config.minPoseSamples ? stancePoses : poses;
+      recentPreRelease.length >= config.minPoseSamples ? recentPreRelease : poses;
   final double groundY = medianOf(referencePoses.map<double>((PoseSample p) => p.groundY).toList());
   final double topY = medianOf(referencePoses.map<double>((PoseSample p) => p.topY).toList());
-  if (!(groundY - topY > 0.05) || !(context.batsmanHeightM > 0)) {
+  double effectiveBatsmanHeightM = context.batsmanHeightM;
+  if (!context.hasDeclaredHeight && context.wicket != null && context.wicket!.polygon.isValid) {
+    final double? opticalHeight = estimateOpticalBatsmanHeightM(
+      batterHeightNorm: groundY - topY,
+      wicket: context.wicket!.polygon,
+      family: context.wicket!.family ?? WicketFamily.traditionalStumps,
+      cameraToBatterM: context.cameraToBatterM,
+    );
+    if (opticalHeight != null) {
+      effectiveBatsmanHeightM = opticalHeight;
+    }
+  }
+  if (!(groundY - topY > 0.05) || !(effectiveBatsmanHeightM > 0)) {
     return finish(unsure(_reasonBatter));
   }
   final List<PoseSample> firstSamples = referencePoses.take(3).toList();
@@ -157,7 +176,7 @@ Future<DeliveryAnalysis> interpretDelivery({
     centerX: startCenterX,
     groundY: groundY,
     topY: topY,
-    subjectHeightM: context.batsmanHeightM,
+    subjectHeightM: effectiveBatsmanHeightM,
     aspectRatio: aspectRatio,
   );
 
@@ -212,16 +231,26 @@ Future<DeliveryAnalysis> interpretDelivery({
     final bool movedTowardBall = shiftM.abs() >= config.batsmanMoveThresholdM &&
         (shiftM > 0) == (lateralM > 0) &&
         lateralM.abs() > 0.05;
+    final WicketTarget? wicket = context.wicket;
+    final double? wicketCenterXM = wicket != null && wicket.polygon.isValid
+        ? plane.lateralMeters(wicket.polygon.bounds.centerX)
+        : null;
+    final double? wicketHalfWidthM = wicket != null && wicket.polygon.isValid
+        ? (wicket.polygon.bounds.width * 0.5) * plane.metersPerUnitX
+        : null;
     decisions.add(
       DecisionFactory.wide(
         assessWide(
           ballAtBatsmanPlane: Point3D(lateralM, heightM, 0),
           batsmanCenter: const Point3D(0, 0, 0),
-          batsmanHeightM: context.batsmanHeightM,
+          batsmanHeightM: effectiveBatsmanHeightM,
           lateralReachMultiplier: rules.lateralReachMultiplier,
           batsmanMovedTowardBall: movedTowardBall,
           wicketConfidence: wicketConfidence,
           trajectoryConfidence: trackingConfidence,
+          battingHand: context.battingHand,
+          wicketCenterXM: wicketCenterXM,
+          wicketHalfWidthM: wicketHalfWidthM,
         ),
       ),
     );
@@ -236,11 +265,12 @@ Future<DeliveryAnalysis> interpretDelivery({
         DecisionFactory.heightNoBall(
           assessHeightNoBall(
             ballHeightM: heightM,
-            batsmanHeightM: context.batsmanHeightM,
+            batsmanHeightM: effectiveBatsmanHeightM,
             bounced: bounce.bounced,
             rules: rules.height,
             measurementConfidence: math.min(poseConfidence, trackingConfidence),
             uncertaintyM: config.heightUncertaintyM,
+            bouncersBowledThisOver: context.bouncersBowledThisOver,
           ),
         ),
       );
@@ -312,6 +342,15 @@ Future<DeliveryAnalysis> interpretDelivery({
               .where((BallObservation o) => o.timestampMs <= contact.timestampMs)
               .map<BallTrackPoint>((BallObservation o) => o.toTrackPoint())
               .toList();
+          Point2D? bouncePt;
+          if (bounce?.bounced == true && bounce?.timestampMs != null) {
+            for (final BallObservation o in observations) {
+              if (o.timestampMs == bounce!.timestampMs) {
+                bouncePt = o.position;
+                break;
+              }
+            }
+          }
           decisions.add(
             DecisionFactory.lbw(
               assessLbw(
@@ -319,12 +358,101 @@ Future<DeliveryAnalysis> interpretDelivery({
                 wicketTarget: wicket.polygon,
                 wicketConfidence: wicket.confidence,
                 trackingConfidence: trackingConfidence,
+                bouncePoint: bouncePt,
+                battingHand: context.battingHand,
               ),
             ),
           );
         }
       } else {
-        notes.add(_reasonNoContact);
+        // Fallback for faint edges: when no sharp visual kink occurred, check if a live mic
+        // captured a crisp willow-band impulse near arrival so UltraEdge can still evaluate it.
+        bool evaluatedAcousticEdge = false;
+        if (rules.edgeReviewEnabled && impulseLookup != null) {
+          final int arrivalRound = arrivalMs.round();
+          final List<AudioImpulse> nearArrival =
+              await impulseLookup(arrivalRound - 80, arrivalRound + 120);
+          AudioImpulse? strongest;
+          for (final AudioImpulse imp in nearArrival) {
+            if (imp.impulseConfidence >= 0.45 &&
+                imp.spectralCentroid >= 1500 &&
+                imp.peakAmplitude >= 0.15) {
+              if (strongest == null || imp.impulseConfidence > strongest.impulseConfidence) {
+                strongest = imp;
+              }
+            }
+          }
+          if (strongest != null) {
+            final int spikeMs = strongest.timestampMs;
+            final List<BallObservation> afterBounce = observations
+                .where((BallObservation o) => bounce?.timestampMs == null || o.timestampMs >= bounce!.timestampMs!)
+                .toList();
+            final List<BallTrackPoint> before = afterBounce
+                .where((BallObservation o) => o.timestampMs < spikeMs)
+                .map<BallTrackPoint>((BallObservation o) => o.toTrackPoint())
+                .toList();
+            final List<BallTrackPoint> after = observations
+                .where((BallObservation o) => o.timestampMs >= spikeMs)
+                .map<BallTrackPoint>((BallObservation o) => o.toTrackPoint())
+                .toList();
+            if (before.length >= edgeMinBefore && after.length >= edgeMinAfter) {
+              pathChangeMs = spikeMs;
+              evaluatedAcousticEdge = true;
+              decisions.add(
+                DecisionFactory.edge(
+                  assessEdge(
+                    before: before,
+                    after: after,
+                    contactTimestampMs: spikeMs,
+                    trackingConfidence: trackingConfidence,
+                    impulses: nearArrival,
+                  ),
+                ),
+              );
+            }
+          }
+        }
+        if (!evaluatedAcousticEdge) {
+          notes.add(_reasonNoContact);
+        }
+        // Pad-stop LBW fallback: if the ball disappeared right at arrival near the batter's legs
+        // (no 3 post-contact observations because the pad stopped/occluded it), still run LBW.
+        if (rules.lbwReviewEnabled &&
+            wicketUsable &&
+            wicket != null &&
+            observations.last.timestampMs <= arrivalMs + 15 &&
+            lateralM.abs() <= 0.45 &&
+            heightM <= 1.15) {
+          final List<BallObservation> afterBounceObs = observations
+              .where((BallObservation o) => bounce?.timestampMs == null || o.timestampMs >= bounce!.timestampMs!)
+              .toList();
+          if (afterBounceObs.length >= lbwMinPoints) {
+            final List<BallTrackPoint> preImpact = afterBounceObs
+                .map<BallTrackPoint>((BallObservation o) => o.toTrackPoint())
+                .toList();
+            Point2D? bouncePt;
+            if (bounce?.bounced == true && bounce?.timestampMs != null) {
+              for (final BallObservation o in observations) {
+                if (o.timestampMs == bounce!.timestampMs) {
+                  bouncePt = o.position;
+                  break;
+                }
+              }
+            }
+            decisions.add(
+              DecisionFactory.lbw(
+                assessLbw(
+                  preImpact: preImpact,
+                  wicketTarget: wicket.polygon,
+                  wicketConfidence: wicket.confidence,
+                  trackingConfidence: trackingConfidence,
+                  bouncePoint: bouncePt,
+                  battingHand: context.battingHand,
+                ),
+              ),
+            );
+          }
+        }
       }
     }
   } else if (rules.wicketHitEnabled || rules.edgeReviewEnabled || rules.lbwReviewEnabled) {
@@ -356,6 +484,7 @@ Future<DeliveryAnalysis> interpretDelivery({
     bounced: bounce?.bounced,
     ballHeightM: heightM,
     ballLateralM: lateralM,
+    batsmanHeightM: effectiveBatsmanHeightM,
     bounceMs: bounce?.timestampMs,
     contactMs: pathChangeMs,
     plane: plane,

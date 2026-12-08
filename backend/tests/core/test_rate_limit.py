@@ -62,9 +62,13 @@ def test_keys_are_independent_and_reset_clears_everything() -> None:
     limiter = SlidingWindowRateLimiter(1, 60, clock=FakeClock())
     assert limiter.check("a") is None
     assert limiter.check("b") is None
+    assert limiter.retry_after("a") == 60
     assert limiter.check("a") is not None
-    limiter.reset()
+    limiter.clear("a")
+    assert limiter.retry_after("a") is None
     assert limiter.check("a") is None
+    limiter.reset()
+    assert limiter.check("b") is None
 
 
 def test_stale_keys_are_purged_when_the_table_grows(monkeypatch: pytest.MonkeyPatch) -> None:

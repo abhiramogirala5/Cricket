@@ -6,10 +6,10 @@ import 'package:gully_umpire/app/theme/app_spacing.dart';
 abstract final class AppTheme {
   static const ColorScheme _scheme = ColorScheme(
     brightness: Brightness.light,
-    primary: AppColors.pitchGreen,
+    primary: AppColors.brandPrimary,
     onPrimary: Colors.white,
-    primaryContainer: AppColors.grassTint,
-    onPrimaryContainer: AppColors.pitchGreenDark,
+    primaryContainer: AppColors.brandTint,
+    onPrimaryContainer: AppColors.brandInk,
     secondary: AppColors.skyBlue,
     onSecondary: Colors.white,
     secondaryContainer: AppColors.skyBlueTint,
@@ -21,7 +21,7 @@ abstract final class AppTheme {
     error: AppColors.ballRed,
     onError: Colors.white,
     errorContainer: AppColors.ballRedTint,
-    onErrorContainer: Color(0xFF7A1F16),
+    onErrorContainer: Color(0xFF7F1D1D),
     surface: AppColors.surface,
     onSurface: AppColors.ink,
     onSurfaceVariant: AppColors.inkMuted,
@@ -81,8 +81,8 @@ abstract final class AppTheme {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(64, AppSpacing.buttonHeight),
           shape: shape,
-          foregroundColor: AppColors.pitchGreenDark,
-          side: const BorderSide(color: AppColors.pitchGreen),
+          foregroundColor: AppColors.brandInk,
+          side: const BorderSide(color: AppColors.brandPrimary),
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
@@ -90,7 +90,7 @@ abstract final class AppTheme {
         style: TextButton.styleFrom(
           minimumSize: const Size(48, 48),
           shape: shape,
-          foregroundColor: AppColors.pitchGreenDark,
+          foregroundColor: AppColors.brandPrimary,
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
         ),
       ),
@@ -101,7 +101,7 @@ abstract final class AppTheme {
         border: fieldBorder,
         enabledBorder: fieldBorder,
         focusedBorder: fieldBorder.copyWith(
-          borderSide: const BorderSide(color: AppColors.pitchGreen, width: 2),
+          borderSide: const BorderSide(color: AppColors.brandPrimary, width: 2),
         ),
         errorBorder: fieldBorder.copyWith(
           borderSide: const BorderSide(color: AppColors.ballRed),
@@ -113,24 +113,24 @@ abstract final class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: AppColors.surface,
-        indicatorColor: AppColors.grassTint,
+        indicatorColor: AppColors.brandTint,
         height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith<TextStyle>((Set<WidgetState> states) {
           final bool selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 12,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? AppColors.pitchGreenDark : AppColors.inkMuted,
+            color: selected ? AppColors.brandPrimary : AppColors.inkMuted,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith<IconThemeData>((Set<WidgetState> states) {
           final bool selected = states.contains(WidgetState.selected);
-          return IconThemeData(color: selected ? AppColors.pitchGreenDark : AppColors.inkMuted);
+          return IconThemeData(color: selected ? AppColors.brandPrimary : AppColors.inkMuted);
         }),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: AppColors.surface,
-        selectedColor: AppColors.grassTint,
+        selectedColor: AppColors.brandTint,
         side: const BorderSide(color: AppColors.outline),
         labelStyle: const TextStyle(color: AppColors.ink, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
@@ -155,19 +155,19 @@ abstract final class AppTheme {
         ),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: AppColors.pitchGreen,
-        linearTrackColor: AppColors.grassTint,
+        color: AppColors.brandPrimary,
+        linearTrackColor: AppColors.brandTint,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: SegmentedButton.styleFrom(
-          selectedBackgroundColor: AppColors.grassTint,
-          selectedForegroundColor: AppColors.pitchGreenDark,
+          selectedBackgroundColor: AppColors.brandTint,
+          selectedForegroundColor: AppColors.brandInk,
           foregroundColor: AppColors.ink,
           side: const BorderSide(color: AppColors.outline),
         ),
       ),
       listTileTheme: const ListTileThemeData(
-        iconColor: AppColors.pitchGreenDark,
+        iconColor: AppColors.brandPrimary,
         contentPadding: EdgeInsets.symmetric(horizontal: 16),
       ),
     );

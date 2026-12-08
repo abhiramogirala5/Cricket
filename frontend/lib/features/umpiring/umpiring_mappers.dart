@@ -30,6 +30,7 @@ UmpiringRuleConfig umpiringRulesFor(MatchRules? rules, AppConfig config) {
     height: HeightRuleConfig(
       fullTossAboveWaistIsNoBall: effective.fullTossAboveWaistIsNoBall,
       bouncedAboveShoulderIsNoBall: effective.bouncedAboveShoulderIsNoBall,
+      maxBouncersPerOver: effective.maxBouncersPerOver,
     ),
   );
 }

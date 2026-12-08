@@ -117,5 +117,22 @@ void main() {
       expect(sample.topY, closeTo(0.34, 0.01));
       expect(sample.centerX, closeTo(0.5, 0.01));
     });
+
+    test('a crouched stance compensates standing height compared to knees unbent', () {
+      final PoseResult crouched = pose(
+        overrides: <int, PoseLandmark>{
+          PoseLandmarkIndex.nose: const PoseLandmark(x: 0.5, y: 0.42, visibility: 0.95),
+          PoseLandmarkIndex.leftHip: const PoseLandmark(x: 0.49, y: 0.55, visibility: 0.95),
+          PoseLandmarkIndex.rightHip: const PoseLandmark(x: 0.51, y: 0.55, visibility: 0.95),
+          PoseLandmarkIndex.leftKnee: const PoseLandmark(x: 0.49, y: 0.59, visibility: 0.95),
+          PoseLandmarkIndex.rightKnee: const PoseLandmark(x: 0.51, y: 0.59, visibility: 0.95),
+          PoseLandmarkIndex.leftFootIndex: const PoseLandmark(x: 0.49, y: 0.66, visibility: 0.95),
+          PoseLandmarkIndex.rightFootIndex: const PoseLandmark(x: 0.51, y: 0.66, visibility: 0.95),
+        },
+      );
+      final PoseSample sample = poseSampleFrom(crouched, 0)!;
+      const double uncompensated = (0.66 - 0.42) / noseHeightFraction;
+      expect(sample.heightNorm, greaterThan(uncompensated));
+    });
   });
 }

@@ -49,7 +49,7 @@ class RunPad extends StatelessWidget {
                   minimumSize: size,
                   padding: EdgeInsets.zero,
                   foregroundColor: AppColors.ink,
-                  backgroundColor: AppColors.grassTint,
+                  backgroundColor: AppColors.surfaceMuted,
                 ),
                 onPressed: enabled ? () => onRuns(runs) : null,
                 child: child,

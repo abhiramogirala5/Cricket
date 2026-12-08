@@ -70,7 +70,7 @@ class _BatterRow extends StatelessWidget {
         Icon(
           onStrike ? Icons.sports_cricket : Icons.person_outline,
           size: 20,
-          color: onStrike ? AppColors.pitchGreen : AppColors.inkMuted,
+          color: onStrike ? AppColors.brandPrimary : AppColors.inkMuted,
         ),
         const SizedBox(width: AppSpacing.sm),
         Expanded(

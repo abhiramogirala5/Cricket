@@ -64,21 +64,6 @@ MatchStep nextMatchStep(
   if (bundle.innings.isEmpty) {
     final Toss? toss = bundle.toss;
     if (toss == null) {
-      final bool scanned = bundle.activeWicket != null || bundle.latestScan != null;
-      if (scanAvailable && !scanned) {
-        if (markByHand) {
-          return const MatchStep(
-            kind: MatchStepKind.scan,
-            label: 'Mark the stumps',
-            hint: 'Show the camera where the stumps are, or skip it and score by hand.',
-          );
-        }
-        return const MatchStep(
-          kind: MatchStepKind.scan,
-          label: 'Scan the pitch',
-          hint: 'Let the assistant find the wicket, or skip it and score by hand.',
-        );
-      }
       return const MatchStep(
         kind: MatchStepKind.toss,
         label: 'Do the toss',
@@ -91,6 +76,21 @@ MatchStep nextMatchStep(
         kind: MatchStepKind.toss,
         label: 'Do the toss',
         hint: 'The toss needs a winner and a choice to bat or bowl.',
+      );
+    }
+    final bool scanned = bundle.activeWicket != null || bundle.latestScan != null;
+    if (scanAvailable && !scanned) {
+      if (markByHand) {
+        return const MatchStep(
+          kind: MatchStepKind.scan,
+          label: 'Mark the stumps',
+          hint: 'Show the camera where the stumps are, or skip it and score by hand.',
+        );
+      }
+      return const MatchStep(
+        kind: MatchStepKind.scan,
+        label: 'Scan the pitch',
+        hint: 'Let the assistant find the wicket, or skip it and score by hand.',
       );
     }
     return MatchStep(

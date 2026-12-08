@@ -71,6 +71,7 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
   // ---- 3D Flip Animation ----
   late final AnimationController _flipController;
   late final Animation<double> _flipCurved;
+  final ScrollController _scrollController = ScrollController();
   double _currentRotation = 0.0;
   double _startRotation = 0.0;
   double _targetRotation = 0.0;
@@ -115,6 +116,7 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
   @override
   void dispose() {
     _flipController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -126,9 +128,6 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
       _lastHalfTurn = halfTurn;
       unawaited(HapticFeedback.selectionClick());
     }
-    setState(() {
-      _currentRotation = rot;
-    });
   }
 
   void _onFlipStatus(AnimationStatus status) {
@@ -137,6 +136,17 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
       setState(() {
         _result = _pendingResult;
         _currentRotation = _targetRotation % (2 * pi);
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          unawaited(
+            _scrollController.animateTo(
+              _scrollController.position.maxScrollExtent,
+              duration: const Duration(milliseconds: 450),
+              curve: Curves.easeOutCubic,
+            ),
+          );
+        }
       });
     }
   }
@@ -251,6 +261,7 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
     final TossSide? result = _result;
 
     return ScreenBody(
+      controller: _scrollController,
       children: <Widget>[
         // Step 1: Who Calls & Their Call
         Card(
@@ -332,30 +343,45 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
                 center: const Alignment(0, -0.3),
                 radius: 1.1,
                 colors: <Color>[
-                  AppColors.grassTint.withValues(alpha: 0.6),
+                  AppColors.brandTint.withValues(alpha: 0.7),
                   Colors.white,
                 ],
               ),
             ),
             child: Column(
               children: <Widget>[
-                Text(
-                  _flipping
-                      ? 'FLIPPING IN THE AIR…'
-                      : (result == null ? 'TAP COIN TO FLIP' : 'COIN LANDED ON ${result.label.toUpperCase()}!'),
-                  style: text.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.2,
-                    color: _flipping ? AppColors.creaseAmberInk : AppColors.pitchGreenDark,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                // 3D Coin with height trajectory and dynamic shadow
-                _CricketCoin3D(
-                  rotationAngle: _currentRotation,
-                  flipProgress: _flipCurved.value,
-                  isFlipping: _flipping,
-                  onTap: _flipping ? null : () => _flipCoin(),
+                AnimatedBuilder(
+                  animation: _flipController,
+                  builder: (BuildContext context, _) {
+                    final double angle = _flipping
+                        ? (ui.lerpDouble(_startRotation, _targetRotation, _flipCurved.value) ??
+                            _targetRotation)
+                        : _currentRotation;
+                    return Column(
+                      children: <Widget>[
+                        Text(
+                          _flipping
+                              ? 'FLIPPING IN THE AIR…'
+                              : (result == null
+                                  ? 'TAP COIN TO FLIP'
+                                  : 'COIN LANDED ON ${result.label.toUpperCase()}!'),
+                          style: text.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.2,
+                            color: _flipping ? AppColors.creaseAmberInk : AppColors.brandInk,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                        // 3D Coin with height trajectory and dynamic shadow
+                        _CricketCoin3D(
+                          rotationAngle: angle,
+                          flipProgress: _flipCurved.value,
+                          isFlipping: _flipping,
+                          onTap: _flipping ? null : () => _flipCoin(),
+                        ),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: AppSpacing.xl),
                 SizedBox(
@@ -363,7 +389,7 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
                   height: 48,
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.pitchGreen,
+                      backgroundColor: AppColors.brandPrimary,
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
@@ -402,7 +428,7 @@ class _TossFormState extends ConsumerState<_TossForm> with SingleTickerProviderS
                         onSelected: _flipping ? null : (_) => _setManualResult(TossSide.heads),
                       ),
                       ChoiceChip(
-                        avatar: const Icon(Icons.circle, size: 14, color: AppColors.pitchGreen),
+                        avatar: const Icon(Icons.circle, size: 14, color: AppColors.brandPrimary),
                         label: const Text('Real coin: Tails'),
                         selected: result == TossSide.tails && !_flipping,
                         onSelected: _flipping ? null : (_) => _setManualResult(TossSide.tails),
@@ -586,12 +612,38 @@ class _CricketCoin3D extends StatelessWidget {
               ),
             ),
 
+            // 3D metallic edge rim thickness as the coin crosses 90° / 270°
+            if (cosAngle.abs() < 0.35)
+              Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..translateByDouble(0.0, trajectoryY, 0.0, 1.0)
+                  ..scaleByDouble(scale, scale, 1.0, 1.0),
+                child: Container(
+                  width: _coinSize,
+                  height: (1.0 - cosAngle.abs() / 0.35) * 14.0 + 4.0,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    gradient: const LinearGradient(
+                      colors: <Color>[
+                        Color(0xFFB45309),
+                        Color(0xFFFDE047),
+                        Color(0xFFD97706),
+                        Color(0xFFFDE68A),
+                        Color(0xFF92400E),
+                      ],
+                    ),
+                    border: Border.all(color: const Color(0xFF78350F), width: 1),
+                  ),
+                ),
+              ),
+
             // Flipping Coin with 3D perspective
             Transform(
               alignment: Alignment.center,
               transform: Matrix4.identity()
-                ..translate(0.0, trajectoryY)
-                ..scale(scale)
+                ..translateByDouble(0.0, trajectoryY, 0.0, 1.0)
+                ..scaleByDouble(scale, scale, 1.0, 1.0)
                 ..setEntry(3, 2, 0.0018)
                 ..rotateX(rotationAngle),
               child: isHeads
@@ -763,10 +815,10 @@ class _TeamPickerChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 12),
         decoration: BoxDecoration(
-          color: selected ? AppColors.pitchGreen : AppColors.surface,
+          color: selected ? AppColors.brandPrimary : AppColors.surface,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: selected ? AppColors.pitchGreen : AppColors.outline,
+            color: selected ? AppColors.brandPrimary : AppColors.outline,
             width: selected ? 2 : 1,
           ),
         ),
@@ -876,16 +928,16 @@ class _DecisionOptionCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: selected ? AppColors.pitchGreen : Colors.white,
+          color: selected ? AppColors.brandPrimary : Colors.white,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: selected ? AppColors.pitchGreen : AppColors.outline,
+            color: selected ? AppColors.brandPrimary : AppColors.outline,
             width: selected ? 2.5 : 1.2,
           ),
           boxShadow: selected
               ? <BoxShadow>[
                   BoxShadow(
-                    color: AppColors.pitchGreen.withValues(alpha: 0.28),
+                    color: AppColors.brandPrimary.withValues(alpha: 0.25),
                     blurRadius: 8,
                     offset: const Offset(0, 3),
                   ),
@@ -897,7 +949,7 @@ class _DecisionOptionCard extends StatelessWidget {
             Icon(
               icon,
               size: 26,
-              color: selected ? Colors.white : AppColors.pitchGreen,
+              color: selected ? Colors.white : AppColors.brandPrimary,
             ),
             const SizedBox(height: 6),
             Text(

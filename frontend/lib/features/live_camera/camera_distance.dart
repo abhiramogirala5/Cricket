@@ -71,16 +71,17 @@ double typicalWicketHeightMetres(WicketFamily family) {
 /// relative to the marked wicket.
 ///
 /// Grounded in MCC Law 41.7 and perspective geometry:
-/// At the striker's crease plane, the ratio of apparent heights in normalized screen units
-/// matches the ratio of their real physical dimensions:
-///   H_stance = (h_batter / h_wicket) * H_wicket
-/// In a cricket batting stance, knee flexion and forward lean reduce apparent height
-/// by ~10% (stance height ~ 0.90 * standing height).
-/// MCC Law 41.7 requires no-ball assessment relative to the batsman "standing upright".
+/// [batterHeightNorm] comes from [PoseSample.heightNorm], which already applies stance-crouch
+/// compensation to normalize knee flexion to upright height.
+///
+/// When [cameraToBatterM] is known, accounts for the standard 1.22 m (4 ft) popping-crease
+/// offset between the striker (closer to the camera) and the stumps plane:
+///   H_standing = (h_batter / h_wicket) * H_wicket * (Z_batter / (Z_batter + 1.22))
 double? estimateOpticalBatsmanHeightM({
   required double batterHeightNorm,
   required Polygon wicket,
   WicketFamily family = WicketFamily.traditionalStumps,
+  double? cameraToBatterM,
 }) {
   if (batterHeightNorm <= 0.05 || !wicket.isValid) {
     return null;
@@ -90,11 +91,13 @@ double? estimateOpticalBatsmanHeightM({
     return null;
   }
   final double realWicketHeightM = typicalWicketHeightMetres(family);
-  // Apparent stance height in metres at the crease plane
-  final double stanceHeightM = (batterHeightNorm / wicketHeightNorm) * realWicketHeightM;
-  // Convert batting stance to standing upright height (MCC Law 41.7: upright at crease)
-  const double stanceRatio = 0.90;
-  final double standingHeightM = stanceHeightM / stanceRatio;
+  // Perspective depth ratio: batter at popping crease is ~1.22 m nearer than stumps.
+  const double creaseToStumpsM = 1.22;
+  final double depthScale = (cameraToBatterM != null && cameraToBatterM > 2.0)
+      ? cameraToBatterM / (cameraToBatterM + creaseToStumpsM)
+      : 1.0;
+  final double standingHeightM =
+      (batterHeightNorm / wicketHeightNorm) * realWicketHeightM * depthScale;
 
   // Plausible human cricket player heights (1.20 m for juniors up to 2.15 m for tall adults)
   if (standingHeightM < 1.20 || standingHeightM > 2.15) {

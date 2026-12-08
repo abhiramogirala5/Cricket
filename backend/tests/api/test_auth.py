@@ -59,6 +59,9 @@ async def test_register_duplicate_email_is_case_insensitive(client: httpx.AsyncC
     "payload",
     [
         {"email": "a@example.com", "password": "short", "display_name": "A"},
+        {"email": "a@example.com", "password": "password", "display_name": "A"},
+        {"email": "a@example.com", "password": "12345678", "display_name": "A"},
+        {"email": "a@example.com", "password": "aaaaaaaaaaaa", "display_name": "A"},
         {"email": "a@example.com", "password": "x" * 129, "display_name": "A"},
         {"email": "not-an-email", "password": PASSWORD, "display_name": "A"},
         {"email": "a@example.com", "password": PASSWORD, "display_name": "   "},
@@ -265,6 +268,31 @@ async def test_auth_endpoints_are_rate_limited(client_factory: ClientFactory) ->
         assert int(limited.headers["retry-after"]) >= 1
         # Other endpoints are not limited.
         assert (await c.get("/health")).status_code == 200
+
+
+async def test_failed_login_attempts_lock_out_per_account(client_factory: ClientFactory) -> None:
+    async with client_factory(
+        rate_limit_auth_requests=100,
+        rate_limit_login_failures_per_account=3,
+        rate_limit_login_failure_window_seconds=60,
+    ) as c:
+        account = await register(c, "victim@example.com")
+        for _ in range(3):
+            bad = await c.post(
+                f"{API}/auth/login", json={"email": account.email, "password": "wrong password"}
+            )
+            assert bad.status_code == 401
+        locked = await c.post(
+            f"{API}/auth/login", json={"email": account.email, "password": account.password}
+        )
+        assert locked.status_code == 429
+        assert locked.json()["error"]["code"] == "RATE_LIMITED"
+        # Different accounts are unaffected.
+        other = await register(c, "other@example.com")
+        ok = await c.post(
+            f"{API}/auth/login", json={"email": other.email, "password": other.password}
+        )
+        assert ok.status_code == 200
 
 
 async def test_account_is_available_after_registration(client: httpx.AsyncClient) -> None:
