@@ -58,27 +58,27 @@ final class MultiTrackerConfig extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        maxHypotheses,
-        gate,
-        maxSizeRatio,
-        sizeWindowMs,
-        minSegmentPoints,
-        looseSpeed,
-        minAdoptPoints,
-        maxFinished,
-        clutterColumns,
-        clutterRows,
-        clutterMinMs,
-        clutterMaxIdleMs,
-      ];
+    maxHypotheses,
+    gate,
+    maxSizeRatio,
+    sizeWindowMs,
+    minSegmentPoints,
+    looseSpeed,
+    minAdoptPoints,
+    maxFinished,
+    clutterColumns,
+    clutterRows,
+    clutterMinMs,
+    clutterMaxIdleMs,
+  ];
 }
 
 /// One candidate ball path: a Kalman-filtered track plus the detections it accepted.
 final class BallHypothesis {
   BallHypothesis._(this.id, this._config, int gapMs, BallObservation first)
-      : _tracker = BallTracker(config: BallTrackerConfig(maxGapMs: gapMs), capacity: 8),
-        firstTimestampMs = first.timestampMs,
-        lastTimestampMs = first.timestampMs {
+    : _tracker = BallTracker(config: BallTrackerConfig(maxGapMs: gapMs), capacity: 8),
+      firstTimestampMs = first.timestampMs,
+      lastTimestampMs = first.timestampMs {
     offer(first);
   }
 
@@ -90,6 +90,8 @@ final class BallHypothesis {
   final List<BallObservation> _records = <BallObservation>[];
   int _segmentStart = 0;
   BallObservation? _lastRejected;
+  BallObservation? _lastRecovery;
+  bool get _canRecover => _records.length >= _config.minAdoptPoints && last != _lastRecovery;
 
   /// Time of the first detection this path ever saw.
   final int firstTimestampMs;
@@ -293,7 +295,7 @@ final class StationaryClutterMap {
 /// sit in stationary clutter. A path that has not been matched for [gapMs] is finished.
 final class MultiBallTracker {
   MultiBallTracker({this.config = const MultiTrackerConfig(), this.gapMs = 100})
-      : _clutter = StationaryClutterMap(config);
+    : _clutter = StationaryClutterMap(config);
 
   final MultiTrackerConfig config;
 
@@ -311,6 +313,8 @@ final class MultiBallTracker {
   /// Paths that ended and are still kept.
   List<BallHypothesis> get finished => List<BallHypothesis>.unmodifiable(_finished);
 
+  bool get canRecover => _active.any((h) => h._canRecover);
+
   int get clutterCells => _clutter.cellCount;
 
   /// Forgets every path (the clutter map is kept: the scene has not changed).
@@ -325,7 +329,27 @@ final class MultiBallTracker {
     _clutter.clear();
   }
 
+  // A new direction is possible at impact, but a distant object should
+  // start a new hypothesis instead of stealing an established slow track.
+  bool _withinReach(BallHypothesis h, BallObservation c) {
+    final points = h.records;
+    if (points.length < 4) return true;
+    final elapsed = c.timestampMs - points.last.timestampMs;
+    if (elapsed <= 0 || elapsed > gapMs) return false;
+    final rates = <double>[];
+    for (int i = math.max(1, points.length - 5); i < points.length; i++) {
+      final dt = points[i].timestampMs - points[i - 1].timestampMs;
+      if (dt > 0) rates.add(points[i].position.distanceTo(points[i - 1].position) / dt);
+    }
+    if (rates.isEmpty) return false;
+    rates.sort();
+    final speed = rates[rates.length ~/ 2];
+    final limit = 3.5 * speed * elapsed + math.max(0.006, 2.5 * points.last.diameter);
+    return points.last.position.distanceTo(c.position) <= limit;
+  }
+
   bool _sizeFits(BallHypothesis h, BallObservation c) {
+    if (!_withinReach(h, c)) return false;
     final double? lastDiameter = h.lastDiameter;
     if (lastDiameter == null || c.timestampMs - h.lastTimestampMs > config.sizeWindowMs) {
       return true;
@@ -335,7 +359,11 @@ final class MultiBallTracker {
   }
 
   /// Processes the detections of one frame (all with the same timestamp).
-  void step(int timestampMs, List<BallObservation> detections) {
+  void step(
+    int timestampMs,
+    List<BallObservation> detections, {
+    List<BallObservation> recovery = const [],
+  }) {
     final List<bool> stationary = <bool>[
       for (final BallObservation c in detections) _clutter.isStationary(c),
     ];
@@ -366,6 +394,33 @@ final class MultiBallTracker {
       pair.hypothesis.offer(detections[pair.index]);
       matched.add(pair.hypothesis);
       used.add(pair.index);
+    }
+
+    // A compact peak inside a larger moving region can fill one missing
+    // observation. Require close agreement with the prediction, then wait
+    // for a primary observation before permitting another recovery.
+    if (recovery.isNotEmpty) {
+      final bridges = <_Pair>[];
+      for (final h in _active) {
+        if (matched.contains(h) || !h._canRecover) continue;
+        for (int j = 0; j < recovery.length; j++) {
+          final o = recovery[j];
+          final gate = h.gateDistance(o);
+          if (gate != null && gate <= config.gate * 0.25 && _sizeFits(h, o)) {
+            bridges.add(_Pair(gate, h, j));
+          }
+        }
+      }
+      bridges.sort((a, b) => a.gate.compareTo(b.gate));
+      final assigned = <int>{};
+      for (final pair in bridges) {
+        final h = pair.hypothesis;
+        if (matched.contains(h) || !assigned.add(pair.index)) continue;
+        final o = recovery[pair.index];
+        h.offer(o);
+        h._lastRecovery = o;
+        matched.add(h);
+      }
     }
 
     // 2. An established path adopts the nearest detection that fits its speed, even when it
@@ -512,11 +567,7 @@ final class MultiBallTracker {
 
 /// The path chosen by [MultiBallTracker.best].
 final class TrackedBall {
-  const TrackedBall({
-    required this.quality,
-    required this.observations,
-    required this.hypothesis,
-  });
+  const TrackedBall({required this.quality, required this.observations, required this.hypothesis});
 
   final double quality;
   final List<BallObservation> observations;

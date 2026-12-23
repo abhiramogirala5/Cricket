@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import logging
-
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,9 +13,7 @@ from app.models.team import Team
 from app.models.user import User
 from app.schemas.auth import UserUpdate
 from app.services import replay_service
-from app.services.storage import ObjectStorage, StorageError
-
-logger = logging.getLogger(__name__)
+from app.services.storage import ObjectStorage
 
 
 async def update_profile(session: AsyncSession, user: User, update: UserUpdate) -> User:
@@ -58,10 +54,5 @@ async def delete_account(
     await session.execute(delete(Team).where(Team.owner_id == owner_id))
     await session.execute(delete(User).where(User.id == owner_id))
     await session.commit()
-    if storage is None:
-        return
-    for path in replay_paths:
-        try:
-            await storage.delete(path)
-        except StorageError:
-            logger.warning("a replay file of a deleted account could not be removed: %s", path)
+    if storage is not None:
+        await replay_service.remove_files(storage, replay_paths)

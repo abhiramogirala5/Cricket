@@ -14,12 +14,13 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import utcnow
 from app.models.enums import EntityType, SyncAction, SyncStatus
+from app.models.replay_clip import ReplayClip
 from app.models.sync_event import SyncEvent
 from app.schemas.sync import (
     PayloadModel,
@@ -82,21 +83,20 @@ def _parse_payload(route: Route, payload: dict[str, object]) -> PayloadModel:
         raise SyncRejection(INVALID_PAYLOAD, "payload is not valid JSON") from exc
 
 
-async def _already_applied(session: AsyncSession, owner_id: uuid.UUID, event_id: uuid.UUID) -> bool:
-    found = await session.scalar(
+async def _applied_ids(
+    session: AsyncSession, owner_id: uuid.UUID, event_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    found = await session.scalars(
         select(SyncEvent.event_id).where(
-            SyncEvent.owner_id == owner_id, SyncEvent.event_id == event_id
+            SyncEvent.owner_id == owner_id, SyncEvent.event_id.in_(event_ids)
         )
     )
-    return found is not None
+    return set(found)
 
 
 async def _process_event(
     session: AsyncSession, owner_id: uuid.UUID, event: SyncEventIn, now: datetime
 ) -> SyncEventResult:
-    if await _already_applied(session, owner_id, event.event_id):
-        return _result(event.event_id, SyncStatus.DUPLICATE)
-
     try:
         entity, action, route = _resolve_route(event)
         payload = _parse_payload(route, event.payload)
@@ -116,7 +116,7 @@ async def _process_event(
         return _result(event.event_id, SyncStatus.REJECTED, rejection)
     except IntegrityError:
         # Most likely a concurrent request applied this very event first.
-        if await _already_applied(session, owner_id, event.event_id):
+        if await _applied_ids(session, owner_id, [event.event_id]):
             return _result(event.event_id, SyncStatus.DUPLICATE)
         _log.exception(
             "Integrity error while applying sync event",
@@ -141,9 +141,40 @@ async def _process_event(
 
 
 async def push_events(
-    session: AsyncSession, owner_id: uuid.UUID, events: Sequence[SyncEventIn]
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    events: Sequence[SyncEventIn],
+    *,
+    removed_files: list[str],
 ) -> SyncPushResponse:
     now = utcnow()
-    results = [await _process_event(session, owner_id, event, now) for event in events]
+    applied = await _applied_ids(session, owner_id, [event.event_id for event in events])
+    results: list[SyncEventResult] = []
+    deleted_matches: set[uuid.UUID] = set()
+    for event in events:
+        if event.event_id in applied:
+            results.append(_result(event.event_id, SyncStatus.DUPLICATE))
+            continue
+        result = await _process_event(session, owner_id, event, now)
+        # A rejected event may be corrected and retried even in this same batch.
+        if result.status != SyncStatus.REJECTED:
+            applied.add(event.event_id)
+        if (
+            result.status == SyncStatus.APPLIED
+            and event.entity_type == EntityType.MATCH
+            and event.action == SyncAction.DELETE
+        ):
+            deleted_matches.add(uuid.UUID(event.payload["id"]))
+        results.append(result)
+    # Clips may arrive before match sync, so there is no foreign-key cascade here.
+    # Only successful, owner-scoped deletes can remove them. Never trust the payload
+    # of a duplicate event, which skipped validation.
+    if deleted_matches:
+        paths = await session.scalars(
+            delete(ReplayClip)
+            .where(ReplayClip.owner_id == owner_id, ReplayClip.match_id.in_(deleted_matches))
+            .returning(ReplayClip.storage_path)
+        )
+        removed_files.extend(paths)
     await session.commit()
     return SyncPushResponse(results=results, server_time=utcnow())

@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:gully_umpire/features/replay/presentation/import_clip.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gully_umpire/app/router/routes.dart';
@@ -47,40 +49,28 @@ class HomeScreen extends ConsumerWidget {
               .toList(growable: false);
           return ScreenBody(
             children: <Widget>[
-              Text(
-                greeting(user),
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                'Score your match, ball by ball.',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: AppColors.inkMuted,
-                    ),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              FilledButton.icon(
-                onPressed: () => context.push(Routes.createMatch),
-                icon: const Icon(Icons.add),
-                label: const Text('Start a new match'),
+              MatchLauncher(
+                greeting: greeting(user),
+                mode: engine.mode,
+                onStart: () => context.push(Routes.createMatch),
               ),
               if (engine.isSimulated) ...<Widget>[
                 const SizedBox(height: AppSpacing.md),
                 const MessageBanner(
                   kind: BannerKind.info,
                   title: 'Simulated umpiring',
-                  message: 'This is a test build. The umpire assistant plays back made-up '
+                  message:
+                      'This is a test build. The umpire assistant plays back made-up '
                       'detections and does not look at a real camera.',
                 ),
               ],
               if (resume != null) ...<Widget>[
                 const SectionHeader('Pick up where you left off'),
-                MatchCard(
-                  item: resume,
-                  onTap: () => context.push(Routes.match(resume.match.id)),
-                ),
+                MatchCard(item: resume, onTap: () => context.push(Routes.match(resume.match.id))),
+              ],
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+                const SizedBox(height: AppSpacing.sm),
+                const ImportClip(),
               ],
               if (finished.isNotEmpty) ...<Widget>[
                 SectionHeader(
@@ -89,10 +79,7 @@ class HomeScreen extends ConsumerWidget {
                   onAction: () => context.go(Routes.matches),
                 ),
                 for (final MatchListItem item in finished) ...<Widget>[
-                  MatchCard(
-                    item: item,
-                    onTap: () => context.push(Routes.match(item.match.id)),
-                  ),
+                  MatchCard(item: item, onTap: () => context.push(Routes.match(item.match.id))),
                   const SizedBox(height: AppSpacing.md),
                 ],
               ],
@@ -101,6 +88,109 @@ class HomeScreen extends ConsumerWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// The opening screen follows the same order as the match hub.
+class MatchLauncher extends StatelessWidget {
+  const MatchLauncher({
+    super.key,
+    required this.greeting,
+    required this.mode,
+    required this.onStart,
+  });
+  final String greeting;
+  final CvMode mode;
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme type = Theme.of(context).textTheme;
+    final bool live = mode == CvMode.live;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[Color(0xFF101D42), Color(0xFF163F66), Color(0xFF065F56)],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    greeting,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.headlineSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                const Icon(Icons.sports_cricket, size: 42, color: Color(0xFFFDE68A)),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              live
+                  ? 'Use a chair, bricks or stumps. The camera can help with close calls.'
+                  : 'Pick your teams and house rules. Keep scoring even when you’re offline.',
+              style: type.bodyMedium?.copyWith(color: Colors.white),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Wrap(
+              spacing: 14,
+              runSpacing: 10,
+              children: <Widget>[
+                for (final item in [
+                  ('1', 'Teams', const Color(0xFFBFDBFE)),
+                  ('2', 'Toss', const Color(0xFFFDE68A)),
+                  if (live) ('3', 'Wicket', const Color(0xFFFECACA)),
+                  (live ? '4' : '3', 'Score', const Color(0xFF99F6E4)),
+                ])
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      CircleAvatar(
+                        radius: 11,
+                        backgroundColor: item.$3,
+                        child: Text(
+                          item.$1,
+                          style: const TextStyle(
+                            color: AppColors.brandDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(item.$2, style: type.labelLarge?.copyWith(color: Colors.white)),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF99F6E4),
+                foregroundColor: AppColors.brandDark,
+              ),
+              onPressed: onStart,
+              icon: const Icon(Icons.add),
+              label: const Text('Start a new match'),
+            ),
+          ],
+        ),
       ),
     );
   }

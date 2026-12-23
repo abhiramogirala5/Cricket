@@ -24,6 +24,15 @@ void main() {
       expect(await settings.ballKind(), BallKind.cricketBall);
     });
 
+    test('measured balls remain specific to the saved match', () async {
+      await settings.setBallKind(BallKind.tennisBall);
+      await settings.setBallFor('a', BallKind.custom(64));
+      expect((await settings.ballFor('a')).diameterM, 0.064);
+      expect(await settings.ballFor('b'), BallKind.tennisBall);
+      expect(BallKind.fromWire('MEASURED_900'), BallKind.cricketBall);
+      expect(() => BallKind.custom(0), throwsRangeError);
+    });
+
     test('remembers the last choice', () async {
       await settings.setBallKind(BallKind.tennisBall);
       expect(await settings.ballKind(), BallKind.tennisBall);
@@ -131,7 +140,7 @@ void main() {
     });
 
     test('the key includes the match id and the unit', () {
-      expect(LiveSettings.distanceKey('abc'), 'live_distance_ft:abc');
+      expect(LiveSettings.distanceKey('abc'), 'live_measured_ft:abc');
     });
   });
 

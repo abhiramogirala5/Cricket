@@ -94,23 +94,27 @@ class _ReviewBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final TextTheme text = Theme.of(context).textTheme;
-    final AsyncValue<TrajectorySnapshot?> trajectoryValue =
-        ref.watch(trajectoryProvider(delivery.id));
+    final AsyncValue<TrajectorySnapshot?> trajectoryValue = ref.watch(
+      trajectoryProvider(delivery.id),
+    );
     final TrajectorySnapshot? trajectory = trajectoryValue.valueOrNull;
     final WicketDetection? wicket = _wicket;
     final List<DecisionRecord> decisions = bundle.decisionsOf(delivery.id);
     final List<Delivery> inningsDeliveries = bundle.deliveriesOf(delivery.inningsId);
     final String label = ballLabel(delivery);
     final colors = ballChipColors(label);
-    final bool simulated = (trajectory?.isMock ?? false) ||
-        (wicket?.modelVersion.startsWith('mock') ?? false);
+    final bool simulated =
+        (trajectory?.isMock ?? false) || (wicket?.modelVersion.startsWith('mock') ?? false);
 
-    final DecisionRecord? heightDecision =
-        decisions.where((DecisionRecord d) => d.decisionType == DeliveryDecisionType.noBallHeight).firstOrNull;
-    final DecisionRecord? wideDecision =
-        decisions.where((DecisionRecord d) => d.decisionType == DeliveryDecisionType.wide).firstOrNull;
-    final DecisionRecord? lbwDecision =
-        decisions.where((DecisionRecord d) => d.decisionType == DeliveryDecisionType.lbw).firstOrNull;
+    final DecisionRecord? heightDecision = decisions
+        .where((DecisionRecord d) => d.decisionType == DeliveryDecisionType.noBallHeight)
+        .firstOrNull;
+    final DecisionRecord? wideDecision = decisions
+        .where((DecisionRecord d) => d.decisionType == DeliveryDecisionType.wide)
+        .firstOrNull;
+    final DecisionRecord? lbwDecision = decisions
+        .where((DecisionRecord d) => d.decisionType == DeliveryDecisionType.lbw)
+        .firstOrNull;
 
     return ScreenBody(
       children: <Widget>[
@@ -171,7 +175,8 @@ class _ReviewBody extends ConsumerWidget {
         const SectionHeader('Assistant and final call'),
         if (decisions.isEmpty)
           const _PlainCard(
-            message: 'The assistant made no suggestion for this ball. The score is the '
+            message:
+                'The assistant made no suggestion for this ball. The score is the '
                 'umpire\'s own call.',
           ),
         for (final DecisionRecord decision in decisions) ...<Widget>[
@@ -184,7 +189,7 @@ class _ReviewBody extends ConsumerWidget {
           heightDecision: heightDecision,
           wideDecision: wideDecision,
         ),
-        const SectionHeader('Ball path & 3D Hawk-Eye'),
+        const SectionHeader('Ball path and LBW review'),
         _BallPathCard(
           value: trajectoryValue,
           wicket: wicket,
@@ -269,7 +274,12 @@ class _DecisionCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.md),
-            _FactRow(label: 'Assistant said', value: friendlyResult(decision.automatedResult)),
+            _FactRow(
+              label: 'Assistant said',
+              value: decision.decisionStatus == DecisionStatus.inconclusive
+                  ? 'Not sure'
+                  : friendlyResult(decision.automatedResult),
+            ),
             _FactRow(
               label: 'Final call',
               value: decision.finalResult == null
@@ -277,14 +287,22 @@ class _DecisionCard extends StatelessWidget {
                   : friendlyResult(decision.finalResult),
             ),
             if (confidence != null)
-              _FactRow(label: 'How sure', value: formatPercent(confidence)),
+              _FactRow(label: 'Model score', value: formatPercent(confidence)),
             _FactRow(
               label: 'Decided by',
-              value: overruled ? 'Umpire (overruled the assistant)' : 'Assistant, agreed by the umpire',
+              value: decision.automatedResult == null
+                  ? 'Umpire'
+                  : decision.finalResult == null
+                  ? 'Review only'
+                  : decision.decisionStatus == DecisionStatus.inconclusive
+                  ? 'Umpire'
+                  : overruled
+                  ? 'Umpire (overruled the assistant)'
+                  : 'Assistant, agreed by the umpire',
             ),
             if (decision.decisionType == DeliveryDecisionType.edge) ...<Widget>[
               const SizedBox(height: AppSpacing.md),
-              _UltraEdgeWaveformBox(decision: decision),
+              EdgeSignal(evidence: decision.evidence),
             ],
             if (lines.isNotEmpty) ...<Widget>[
               const Divider(height: AppSpacing.xl),
@@ -339,11 +357,7 @@ class _FactRow extends StatelessWidget {
 }
 
 class _MeasurementsCard extends StatelessWidget {
-  const _MeasurementsCard({
-    required this.delivery,
-    this.heightDecision,
-    this.wideDecision,
-  });
+  const _MeasurementsCard({required this.delivery, this.heightDecision, this.wideDecision});
 
   final Delivery delivery;
   final DecisionRecord? heightDecision;
@@ -364,7 +378,8 @@ class _MeasurementsCard extends StatelessWidget {
     final double? ball = delivery.ballTrackingConfidence;
     final double? pose = delivery.poseTrackingConfidence;
     final double? wicket = delivery.wicketTrackingConfidence;
-    final bool any = ballHeightM != null ||
+    final bool any =
+        ballHeightM != null ||
         batsmanHeightM != null ||
         bounced != null ||
         lateralM != null ||
@@ -381,22 +396,30 @@ class _MeasurementsCard extends StatelessWidget {
         child: Column(
           children: <Widget>[
             if (ballHeightM != null)
-              _FactRow(label: 'Ball height at batter', value: '${ballHeightM.toStringAsFixed(2)} m'),
+              _FactRow(
+                label: 'Ball height at batter',
+                value: '${ballHeightM.toStringAsFixed(2)} m',
+              ),
             if (batsmanHeightM != null)
-              _FactRow(label: 'Batter height used', value: '${batsmanHeightM.toStringAsFixed(2)} m'),
+              _FactRow(
+                label: 'Batter height used',
+                value: '${batsmanHeightM.toStringAsFixed(2)} m',
+              ),
             if (bounced != null)
               _FactRow(label: 'Pitch / bounce', value: bounced ? 'Bounced' : 'Full toss'),
             if (lateralM != null)
               _FactRow(
                 label: 'Lateral line at batter',
-                value: '${lateralM.abs().toStringAsFixed(2)} m'
+                value:
+                    '${lateralM.abs().toStringAsFixed(2)} m'
                     '${wideSide == 'LEG_SIDE' ? ' (leg side)' : (wideSide == 'OFF_SIDE' ? ' (off side)' : '')}',
               ),
             if (speed != null)
               _FactRow(
                 label: 'Speed (estimated)',
-                value: '${speed.round()} km/h'
-                    '${speedConfidence == null ? '' : ' · ${formatPercent(speedConfidence)} sure'}',
+                value:
+                    '${speed.round()} km/h'
+                    '${speedConfidence == null ? '' : ' · ${formatPercent(speedConfidence)} quality'}',
               ),
             if (ball != null) _FactRow(label: 'Ball tracking', value: formatPercent(ball)),
             if (pose != null) _FactRow(label: 'Batter tracking', value: formatPercent(pose)),
@@ -408,571 +431,164 @@ class _MeasurementsCard extends StatelessWidget {
   }
 }
 
-class _UltraEdgeWaveformBox extends StatefulWidget {
-  const _UltraEdgeWaveformBox({required this.decision});
+/// The microphone supplies peak levels, never an invented audio waveform.
+class EdgeSignal extends StatelessWidget {
+  const EdgeSignal({super.key, required this.evidence});
 
-  final DecisionRecord decision;
-
-  @override
-  State<_UltraEdgeWaveformBox> createState() => _UltraEdgeWaveformBoxState();
-}
-
-class _UltraEdgeWaveformBoxState extends State<_UltraEdgeWaveformBox>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _animController;
-  final _WaveformPathCache _waveCache = _WaveformPathCache();
-  bool _isPlaying = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _animController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _animController.dispose();
-    super.dispose();
-  }
-
-  void _togglePlay() {
-    setState(() {
-      if (_isPlaying) {
-        _animController.stop();
-        _isPlaying = false;
-      } else {
-        _animController.repeat();
-        _isPlaying = true;
-      }
-    });
-  }
-
-  void _replay() {
-    _animController.forward(from: 0.0);
-    setState(() => _isPlaying = true);
-  }
+  final Map<String, Object?>? evidence;
 
   @override
   Widget build(BuildContext context) {
-    final Map<String, Object?>? ev = widget.decision.evidence;
-    final double audioScore = (ev?['audio_score'] as num?)?.toDouble() ?? 0.0;
-    final bool audioAvailable = ev?['audio_available'] as bool? ?? false;
-    final double dirChange = (ev?['direction_change_deg'] as num?)?.toDouble() ?? 0.0;
-    final String autoResult = widget.decision.automatedResult ?? '';
-    final bool edgeDetected = autoResult == 'EDGE_LIKELY';
-    final bool reviewRecommended = autoResult == 'REVIEW_RECOMMENDED';
-    final bool spikeDetected = edgeDetected || (audioAvailable && audioScore >= 0.5);
-    // Only render an acoustic Snicko spike on the oscilloscope when mic audio actually heard one.
-    final bool audioSpikeVisible =
-        audioAvailable && (edgeDetected || audioScore >= 0.30);
-
-    final Color statusColor = edgeDetected
-        ? AppColors.ballRed
-        : (reviewRecommended
-            ? AppColors.creaseAmber
-            : (!audioAvailable && dirChange < 4.0
-                ? AppColors.inkMuted
-                : AppColors.pitchGreen));
-
-    final String statusText = edgeDetected
-        ? (audioAvailable ? '⚡ EDGE CONFIRMED' : '⚡ PATH DEFLECTION EDGE')
-        : (reviewRecommended
-            ? '⚡ REVIEW EDGE'
-            : (!audioAvailable ? 'VISUAL CLEAR · NO MIC' : 'FLATLINE · NO EDGE'));
-
-    return AnimatedBuilder(
-      animation: _animController,
-      builder: (BuildContext context, Widget? child) {
-        final double progress = _animController.value;
-
-        return Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF0A0F1D),
-            borderRadius: BorderRadius.circular(AppSpacing.radius),
-            border: Border.all(color: const Color(0xFF1E293B)),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.4),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
+    final Object? raw = evidence?['peak_levels_10ms'];
+    final levels = <double?>[
+      if (raw is List && raw.length == 21)
+        for (final Object? v in raw) v is num && v.isFinite && v >= 0 && v <= 255 ? v / 255 : null,
+    ];
+    final bool hasSignal = levels.any((level) => level != null);
+    final Object? angle = evidence?['direction_change_deg'];
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.brandDark,
+        borderRadius: BorderRadius.circular(AppSpacing.radius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Text(
+            'Edge review',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
           ),
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  const Icon(Icons.graphic_eq, size: 16, color: Color(0xFF38BDF8)),
-                  const SizedBox(width: AppSpacing.xs),
-                  const Text(
-                    'UltraEdge™ Broadcast DRS',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 12,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: statusColor.withValues(alpha: 0.7)),
-                    ),
-                    child: Text(
-                      statusText,
-                      style: TextStyle(
-                        color: statusColor,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 10,
-                        letterSpacing: 0.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              // 3D Bat & Ball Edge Simulation View
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Container(
-                  height: 94,
-                  width: double.infinity,
-                  color: const Color(0xFF0F172A),
-                  child: CustomPaint(
-                    painter: _UltraEdge3DBatPainter(
-                      spike: spikeDetected || reviewRecommended,
-                      audioAvailable: audioAvailable,
-                      progress: progress,
-                      deflectionDeg: dirChange,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              // Synchronized Oscilloscope Waveform View
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
+          if (angle is num && angle.isFinite && evidence?['contact_timestamp_ms'] != null)
+            Text(
+              'Path change  ${angle.toStringAsFixed(1)}°',
+              style: const TextStyle(color: Color(0xFF93C5FD)),
+            ),
+          const SizedBox(height: AppSpacing.sm),
+          if (hasSignal) ...<Widget>[
+            const Text('Microphone peaks', style: TextStyle(color: Colors.white)),
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: 1),
+              duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 1100),
+              builder: (context, value, _) => Semantics(
+                label:
+                    'Sound levels around possible contact. ${levels.whereType<double>().length} of 21 samples available.',
                 child: SizedBox(
-                  height: 64,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _UltraEdgeWaveformPainter(
-                      spike: audioSpikeVisible,
-                      spikeIntensity: audioScore > 0 ? audioScore : 0.0,
-                      sweepProgress: progress,
-                      cache: _waveCache,
-                    ),
+                  height: 86,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      for (int i = 0; i < levels.length; i++)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 1),
+                            child: Container(
+                              height: levels[i] == null ? 3 : 2 + levels[i]! * 80,
+                              decoration: BoxDecoration(
+                                color: i > value * 20
+                                    ? Colors.transparent
+                                    : levels[i] == null
+                                    ? Colors.white30
+                                    : i == 10
+                                    ? const Color(0xFFFBBF24)
+                                    : const Color(0xFF5EEAD4),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: AppSpacing.xs),
-              // Interactive Playback and Scrubber Bar
-              Row(
-                children: <Widget>[
-                  IconButton(
-                    iconSize: 20,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                    icon: Icon(
-                      _isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
-                      color: const Color(0xFF38BDF8),
-                    ),
-                    onPressed: _togglePlay,
-                    tooltip: _isPlaying ? 'Pause' : 'Play',
-                  ),
-                  IconButton(
-                    iconSize: 18,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                    icon: const Icon(Icons.replay, color: Color(0xFF94A3B8)),
-                    onPressed: _replay,
-                    tooltip: 'Replay from start',
-                  ),
-                  Expanded(
-                    child: SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 2.5,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                        activeTrackColor: const Color(0xFF38BDF8),
-                        inactiveTrackColor: const Color(0xFF334155),
-                        thumbColor: Colors.white,
-                      ),
-                      child: Slider(
-                        value: progress.clamp(0.0, 1.0),
-                        onChanged: (double val) {
-                          if (_isPlaying) {
-                            _animController.stop();
-                            setState(() => _isPlaying = false);
-                          }
-                          _animController.value = val;
-                        },
-                      ),
-                    ),
-                  ),
-                  const Text(
-                    '0.25x SLOW-MO',
-                    style: TextStyle(
-                      color: Color(0xFF64748B),
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Row(
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            const DefaultTextStyle(
+              style: TextStyle(color: Colors.white70, fontSize: 11),
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(
-                    'Acoustic energy: ${formatPercent(audioScore)}',
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
-                  ),
-                  Text(
-                    'Path deflection: ${dirChange.toStringAsFixed(1)}°',
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
-                  ),
-                ],
+                children: <Widget>[Text('−100 ms'), Text('0'), Text('+100 ms')],
               ),
-            ],
-          ),
-        );
-      },
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            const Text(
+              'Zero marks possible contact. Grey gaps mean missing samples. '
+              'Timing is approximate. A sound can also come from the pad or ground.',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ] else
+            Text(
+              evidence?['audio_available'] == true
+                  ? 'Only a sound score was saved for this ball. Inspect the replay.'
+                  : 'No microphone samples available. Check the ball path on replay.',
+              style: const TextStyle(color: Colors.white70),
+            ),
+        ],
+      ),
     );
   }
 }
 
-/// Custom painter for the 3D cricket bat profile and ball passage in UltraEdge.
-class _UltraEdge3DBatPainter extends CustomPainter {
-  const _UltraEdge3DBatPainter({
-    required this.spike,
-    this.audioAvailable = true,
-    required this.progress,
-    required this.deflectionDeg,
-  });
-
-  final bool spike;
-  final bool audioAvailable;
-  final double progress;
-  final double deflectionDeg;
+/// Reuses the same scrubber before scoring. No review record is persisted here.
+class PendingReview extends StatelessWidget {
+  const PendingReview({super.key, required this.analysis, required this.wicket});
+  final DeliveryAnalysis analysis;
+  final WicketDetection? wicket;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final Rect frame = Offset.zero & size;
-    canvas.drawRect(frame, Paint()..color = const Color(0xFF070B14));
-
-    // Draw subtle CRT scanlines
-    final Paint scanPaint = Paint()
-      ..color = const Color(0xFF1E293B).withValues(alpha: 0.3)
-      ..strokeWidth = 1;
-    for (double y = 4; y < size.height; y += 8) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), scanPaint);
-    }
-
-    final double batCenterX = size.width * 0.42;
-    final double batWidth = size.width * 0.16;
-
-    // Draw 3D Cricket Bat Blade with wood tone and bevelled edges
-    final double bladeTopY = size.height * 0.12;
-    final double bladeBottomY = size.height * 0.88;
-    final double bladeLeftX = batCenterX - batWidth / 2;
-    final double bladeRightX = batCenterX + batWidth / 2;
-
-    // Bat blade body (willow wood gradient)
-    final Path batBody = Path()
-      ..moveTo(bladeLeftX + 6, bladeTopY)
-      ..lineTo(bladeRightX - 4, bladeTopY)
-      ..lineTo(bladeRightX, bladeBottomY - 8)
-      ..quadraticBezierTo(bladeRightX - 2, bladeBottomY, bladeRightX - 10, bladeBottomY)
-      ..lineTo(bladeLeftX + 8, bladeBottomY)
-      ..quadraticBezierTo(bladeLeftX, bladeBottomY, bladeLeftX, bladeBottomY - 8)
-      ..close();
-
-    final Paint batPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.centerLeft,
-        end: Alignment.centerRight,
-        colors: <Color>[Color(0xFF8B6538), Color(0xFFD4A373), Color(0xFFE6BE94), Color(0xFF9C6644)],
-        stops: <double>[0.0, 0.3, 0.7, 1.0],
-      ).createShader(batBody.getBounds());
-    canvas.drawPath(batBody, batPaint);
-
-    // Spine and edge bevel highlights
-    final Paint spinePaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.25)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    canvas.drawLine(
-      Offset(bladeLeftX + 4, bladeTopY + 4),
-      Offset(bladeLeftX + 4, bladeBottomY - 6),
-      spinePaint,
-    );
-
-    // Outside Edge line (where contact happens)
-    final Paint outsideEdgePaint = Paint()
-      ..color = const Color(0xFFFFE8D6).withValues(alpha: 0.7)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    canvas.drawLine(
-      Offset(bladeRightX, bladeTopY + 4),
-      Offset(bladeRightX, bladeBottomY - 6),
-      outsideEdgePaint,
-    );
-
-    // Bat handle (cane with rubber grip texture)
-    final Path handlePath = Path()
-      ..addRRect(RRect.fromRectAndRadius(
-        Rect.fromLTWH(batCenterX - 4, 0, 8, bladeTopY + 2),
-        const Radius.circular(2),
-      ));
-    final Paint handlePaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[Color(0xFFE2E8F0), Color(0xFF64748B)],
-      ).createShader(handlePath.getBounds());
-    canvas.drawPath(handlePath, handlePaint);
-
-    // Trajectory of the ball flying past the bat edge, driven by measured deflection angle
-    final double ballStartX = size.width * 0.88;
-    final double ballStartY = size.height * 0.10;
-    final double edgeContactX = bladeRightX + (spike ? 4.0 : 18.0);
-    final double edgeContactY = size.height * 0.50;
-    final double deflectionShift = spike
-        ? (math.tan(deflectionDeg.clamp(3.0, 38.0) * math.pi / 180.0) * size.height * 0.38)
-        : -size.width * 0.06;
-    final double ballEndX = (edgeContactX + deflectionShift).clamp(bladeRightX + 6.0, size.width * 0.96);
-    final double ballEndY = size.height * 0.92;
-
-    final double ballX;
-    final double ballY;
-    if (progress < 0.5) {
-      final double t = progress / 0.5;
-      ballX = ballStartX + (edgeContactX - ballStartX) * t;
-      ballY = ballStartY + (edgeContactY - ballStartY) * t;
-    } else {
-      final double t = (progress - 0.5) / 0.5;
-      ballX = edgeContactX + (ballEndX - edgeContactX) * t;
-      ballY = edgeContactY + (ballEndY - edgeContactY) * t;
-    }
-
-    // Draw ball flight trajectory trail
-    final Paint trailPaint = Paint()
-      ..color = const Color(0xFFEF4444).withValues(alpha: 0.35)
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke;
-    final Path flightTrail = Path()..moveTo(ballStartX, ballStartY);
-    if (progress >= 0.5) {
-      flightTrail.lineTo(edgeContactX, edgeContactY);
-      flightTrail.lineTo(ballX, ballY);
-    } else {
-      flightTrail.lineTo(ballX, ballY);
-    }
-    canvas.drawPath(flightTrail, trailPaint);
-
-    // Draw 3D shaded cricket ball
-    const double ballRadius = 7.0;
-    final Rect ballRect = Rect.fromCircle(center: Offset(ballX, ballY), radius: ballRadius);
-    final Paint ballSpherePaint = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.35, -0.35),
-        radius: 0.8,
-        colors: const <Color>[Color(0xFFFF6B6B), Color(0xFFDC2626), Color(0xFF7F1D1D)],
-      ).createShader(ballRect);
-    canvas.drawCircle(Offset(ballX, ballY), ballRadius, ballSpherePaint);
-
-    // Ball seam line
-    final Paint seamPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.7)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-    canvas.drawArc(ballRect.deflate(1.5), -0.5, math.pi, false, seamPaint);
-
-    // Impact / Edge Burst Animation at Contact Plane
-    final bool isNearContact = (progress - 0.50).abs() < 0.12;
-    if (spike && isNearContact) {
-      // Dynamic shockwave ring
-      final double ringRadius = 12.0 + (1.0 - (progress - 0.5).abs() / 0.12) * 10.0;
-      final Paint shockwavePaint = Paint()
-        ..color = const Color(0xFFEF4444).withValues(alpha: 0.6)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0;
-      canvas.drawCircle(Offset(edgeContactX, edgeContactY), ringRadius, shockwavePaint);
-
-      final Paint coreBurst = Paint()
-        ..color = const Color(0xFFFDE047)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(Offset(edgeContactX, edgeContactY), 5.0, coreBurst);
-
-      // Contact Spark Lines
-      final Paint sparkPaint = Paint()
-        ..color = const Color(0xFFF97316)
-        ..strokeWidth = 1.5;
-      canvas.drawLine(Offset(edgeContactX - 8, edgeContactY - 6), Offset(edgeContactX - 14, edgeContactY - 11), sparkPaint);
-      canvas.drawLine(Offset(edgeContactX + 8, edgeContactY - 5), Offset(edgeContactX + 15, edgeContactY - 9), sparkPaint);
-      canvas.drawLine(Offset(edgeContactX + 7, edgeContactY + 6), Offset(edgeContactX + 13, edgeContactY + 11), sparkPaint);
-    } else if (!spike && isNearContact) {
-      // Clearance gap dimension line
-      final Paint gapPaint = Paint()
-        ..color = const Color(0xFF22C55E).withValues(alpha: 0.8)
-        ..strokeWidth = 1.2
-        ..style = PaintingStyle.stroke;
-      canvas.drawLine(
-        Offset(bladeRightX, edgeContactY),
-        Offset(ballX - ballRadius, edgeContactY),
-        gapPaint,
-      );
-    }
-
-    // Broadcast Annotation Text inside 3D simulation
-    final TextPainter tp = TextPainter(textDirection: TextDirection.ltr);
-    if (spike && progress >= 0.40) {
-      tp.text = TextSpan(
-        text: audioAvailable
-            ? 'NICK CONFIRMED (+${deflectionDeg.toStringAsFixed(1)}°)'
-            : 'VISUAL DEFLECTION (+${deflectionDeg.toStringAsFixed(1)}°)',
-        style: const TextStyle(
-          color: Color(0xFFEF4444),
-          fontWeight: FontWeight.w900,
-          fontSize: 9,
-          letterSpacing: 0.5,
+  Widget build(BuildContext context) {
+    final edge = analysis.decisions.where((d) => d.type == DeliveryDecisionType.edge).firstOrNull;
+    final lbw = analysis.decisions.where((d) => d.type == DeliveryDecisionType.lbw).firstOrNull;
+    final trajectory = trajectoryInputFor(analysis);
+    final now = DateTime.now();
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text('Review before scoring', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: AppSpacing.sm),
+            if (edge != null) EdgeSignal(evidence: edge.evidence),
+            _BallPathCard(
+              value: AsyncData<TrajectorySnapshot?>(
+                trajectory == null
+                    ? null
+                    : TrajectorySnapshot(
+                        id: '',
+                        deliveryId: '',
+                        samplingFps: trajectory.samplingFps,
+                        pointsCompressed: trajectory.points,
+                        modelVersion: trajectory.modelVersion,
+                        createdAt: now,
+                      ),
+              ),
+              wicket: wicket,
+              lbwDecision: lbw == null
+                  ? null
+                  : DecisionRecord(
+                      id: '',
+                      deliveryId: '',
+                      createdAt: now,
+                      decisionType: lbw.type,
+                      decisionSource: DecisionSource.aiAssist,
+                      decisionStatus: lbw.status,
+                      evidence: lbw.evidence,
+                      automatedResult: lbw.automatedResult,
+                    ),
+              bounced: analysis.bounced,
+              ballHeightM: analysis.ballHeightM,
+              ballLateralM: analysis.ballLateralM,
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Back to scoring'),
+            ),
+          ],
         ),
-      );
-    } else if (!spike && progress >= 0.40) {
-      tp.text = const TextSpan(
-        text: 'NO CONTACT · CLEAR PASS',
-        style: TextStyle(
-          color: Color(0xFF22C55E),
-          fontWeight: FontWeight.w900,
-          fontSize: 9,
-          letterSpacing: 0.5,
-        ),
-      );
-    }
-    tp.layout();
-    tp.paint(canvas, Offset(size.width - tp.width - 8, size.height - tp.height - 6));
+      ),
+    );
   }
-
-  @override
-  bool shouldRepaint(_UltraEdge3DBatPainter oldDelegate) =>
-      oldDelegate.spike != spike ||
-      oldDelegate.audioAvailable != audioAvailable ||
-      oldDelegate.progress != progress ||
-      oldDelegate.deflectionDeg != deflectionDeg;
-}
-
-final class _WaveformPathCache {
-  Size? _size;
-  bool? _spike;
-  double? _intensity;
-  Path? _path;
-
-  Path getPath(Size size, bool spike, double spikeIntensity) {
-    if (_path != null && _size == size && _spike == spike && _intensity == spikeIntensity) {
-      return _path!;
-    }
-    final double midY = size.height / 2;
-    final double centerX = size.width / 2;
-    final Path wavePath = Path();
-    final int maxI = size.width.toInt();
-    for (int i = 0; i <= maxI; i++) {
-      final double x = i.toDouble();
-      final double normalizedX = (x - centerX) / (size.width / 2);
-      double yOffset = 0;
-      if (spike) {
-        final double envelope = math.exp(-normalizedX * normalizedX * 32.0);
-        final double carrier = math.sin(normalizedX * 45.0);
-        final double harmonic = 0.5 * math.sin(normalizedX * 90.0);
-        yOffset = (carrier + harmonic) * envelope * (size.height * 0.44) * spikeIntensity;
-        yOffset += math.sin(x * 0.4) * 2.2 * math.cos(x * 0.9);
-      } else {
-        yOffset = math.sin(x * 0.35) * 2.8 + math.cos(x * 0.8) * 1.8;
-      }
-      final double y = midY + yOffset;
-      if (i == 0) {
-        wavePath.moveTo(x, y);
-      } else {
-        wavePath.lineTo(x, y);
-      }
-    }
-    _size = size;
-    _spike = spike;
-    _intensity = spikeIntensity;
-    _path = wavePath;
-    return wavePath;
-  }
-}
-
-class _UltraEdgeWaveformPainter extends CustomPainter {
-  const _UltraEdgeWaveformPainter({
-    required this.spike,
-    required this.spikeIntensity,
-    this.sweepProgress = 1.0,
-    this.cache,
-  });
-
-  final bool spike;
-  final double spikeIntensity;
-  final double sweepProgress;
-  final _WaveformPathCache? cache;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Rect frame = Offset.zero & size;
-    canvas.drawRect(frame, Paint()..color = const Color(0xFF060913));
-
-    final Paint gridPaint = Paint()
-      ..color = const Color(0xFF1E293B).withValues(alpha: 0.7)
-      ..strokeWidth = 1;
-    final double midY = size.height / 2;
-    canvas.drawLine(Offset(0, midY), Offset(size.width, midY), gridPaint);
-    for (int i = 1; i < 6; i++) {
-      final double x = size.width * i / 6;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-    }
-
-    final double centerX = size.width / 2;
-    // Central impact marker line (red on spike, muted slate on flatline)
-    final Paint markerPaint = Paint()
-      ..color = (spike ? const Color(0xFFEF4444) : const Color(0xFF475569)).withValues(alpha: 0.85)
-      ..strokeWidth = 1.5;
-    canvas.drawLine(Offset(centerX, 0), Offset(centerX, size.height), markerPaint);
-
-    final Path wavePath = (cache ?? _WaveformPathCache()).getPath(size, spike, spikeIntensity);
-    final Paint wavePaint = Paint()
-      ..color = spike ? const Color(0xFFEF4444) : const Color(0xFF38BDF8)
-      ..strokeWidth = 1.8
-      ..style = PaintingStyle.stroke;
-    canvas.drawPath(wavePath, wavePaint);
-
-    // Animated sweeping laser line
-    final double sweepX = size.width * sweepProgress.clamp(0.0, 1.0);
-    final Paint sweepPaint = Paint()
-      ..color = const Color(0xFF38BDF8)
-      ..strokeWidth = 2.0;
-    canvas.drawLine(Offset(sweepX, 0), Offset(sweepX, size.height), sweepPaint);
-
-    // Glowing laser aura
-    final Paint glowPaint = Paint()
-      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.25)
-      ..strokeWidth = 6.0;
-    canvas.drawLine(Offset(sweepX, 0), Offset(sweepX, size.height), glowPaint);
-  }
-
-  @override
-  bool shouldRepaint(_UltraEdgeWaveformPainter oldDelegate) =>
-      oldDelegate.spike != spike ||
-      oldDelegate.spikeIntensity != spikeIntensity ||
-      oldDelegate.sweepProgress != sweepProgress;
 }
 
 class _BallPathCard extends StatefulWidget {
@@ -997,19 +613,23 @@ class _BallPathCard extends StatefulWidget {
 }
 
 class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderStateMixin {
-  int _selectedView = 0; // 0: 3D Hawk-Eye, 1: Side Arc, 2: Pitch Map, 3: 2D Camera
+  int _selectedView = 3; // 0: 3D Hawk-Eye, 1: Side Arc, 2: Pitch Map, 3: 2D Camera
   late final AnimationController _flightController;
-  bool _isPlaying = true;
+  bool _isPlaying = false;
   double _yawRad = 0.0;
   double _pitchRad = 0.0;
 
   @override
   void initState() {
     super.initState();
-    _flightController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2600),
-    )..repeat();
+    _flightController =
+        AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))
+          ..addStatusListener((status) {
+            if (status == AnimationStatus.completed && mounted && _isPlaying) {
+              setState(() => _isPlaying = false);
+            }
+          });
+    _flightController.value = 1;
   }
 
   @override
@@ -1025,7 +645,7 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
         if (_flightController.value >= 0.98) {
           _flightController.forward(from: 0.0);
         } else {
-          _flightController.repeat();
+          _flightController.forward();
         }
       } else {
         _flightController.stop();
@@ -1058,14 +678,27 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
           return const _PlainCard(message: 'No ball path was kept for this ball.');
         }
         final List<PathPoint> points = parsePathPoints(snapshot.pointsCompressed);
-        if (points.isEmpty) {
-          return const _PlainCard(message: 'The saved ball path has no usable points.');
+        if (points.length < 2) {
+          return const _PlainCard(message: 'Too few tracked positions to draw a path.');
         }
-        final WicketTarget? target = wicketTargetFrom(widget.wicket);
-        final List<Offset> outline = <Offset>[
-          if (target != null)
-            for (final Point2D vertex in target.polygon.vertices) Offset(vertex.x, vertex.y),
+        final WicketTarget? target = wicketTargetFrom(widget.wicket, includeHistorical: true);
+        final Object? tracked = widget.lbwDecision?.evidence?['wicket_outline'];
+        final Object? ratio = widget.lbwDecision?.evidence?['aspect_ratio'];
+        final double aspect = ratio is num && ratio >= 0.4 && ratio <= 2.5
+            ? ratio.toDouble()
+            : 4 / 3;
+        final List<Offset> measured = <Offset>[
+          if (tracked is List)
+            for (final Object? item in tracked)
+              if (item case {'x': final num x, 'y': final num y})
+                if (x >= 0 && x <= 1 && y >= 0 && y <= 1) Offset(x.toDouble(), y.toDouble()),
         ];
+        final List<Offset> outline = measured.length == 4
+            ? measured
+            : <Offset>[
+                if (target != null)
+                  for (final Point2D vertex in target.polygon.vertices) Offset(vertex.x, vertex.y),
+              ];
 
         return Card(
           child: Padding(
@@ -1078,59 +711,35 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    Wrap(
+                      spacing: AppSpacing.xs,
                       children: <Widget>[
-                        Expanded(
-                          child: SegmentedButton<int>(
-                            showSelectedIcon: false,
-                            style: const ButtonStyle(
-                              visualDensity: VisualDensity.compact,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            segments: const <ButtonSegment<int>>[
-                              ButtonSegment<int>(value: 0, label: Text('3D DRS')),
-                              ButtonSegment<int>(value: 1, label: Text('Side Arc')),
-                              ButtonSegment<int>(value: 2, label: Text('Pitch Map')),
-                              ButtonSegment<int>(value: 3, label: Text('2D Cam')),
-                            ],
-                            selected: <int>{_selectedView},
-                            onSelectionChanged: (Set<int> newSelection) {
-                              setState(() {
-                                _selectedView = newSelection.first;
-                              });
-                            },
+                        for (final view in const [
+                          (3, 'Camera path'),
+                          (0, '3D'),
+                          (1, 'Side'),
+                          (2, 'Top'),
+                        ])
+                          ChoiceChip(
+                            label: Text(view.$2),
+                            selected: _selectedView == view.$1,
+                            showCheckmark: false,
+                            onSelected: (_) => setState(() => _selectedView = view.$1),
                           ),
-                        ),
-                        if (_selectedView != 3) ...<Widget>[
-                          const SizedBox(width: AppSpacing.xs),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: AppColors.pitchGreenDark.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: AppColors.pitchGreenDark.withValues(alpha: 0.4)),
-                            ),
-                            child: const Text(
-                              'HAWK-EYE DRS',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                                color: AppColors.pitchGreenDark,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
+                    ),
+                    Text(
+                      _selectedView == 3
+                          ? 'Red dots track the ball. Amber marks the wicket. Green marks a bounce, blue marks possible impact and dashes show a projection when available.'
+                          : 'Illustration only. Depth, arc and stump positions are approximate. Use the camera path for the marked wicket.',
                     ),
                     const SizedBox(height: AppSpacing.md),
                     Semantics(
                       label: _selectedView != 3
-                          ? '3D Hawk-Eye perspective projection of the ball trajectory to stumps, ${points.length} points'
+                          ? 'Illustrative projection of the ball trajectory to stumps, ${points.length} points'
                           : 'Drawing of the path of the ball and the wicket, ${points.length} points',
                       child: AspectRatio(
-                        aspectRatio: 4 / 3,
+                        aspectRatio: _selectedView == 3 ? aspect : 4 / 3,
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(AppSpacing.radius),
                           child: _selectedView != 3
@@ -1138,16 +747,20 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
                                   onPanUpdate: _selectedView == 0
                                       ? (DragUpdateDetails details) {
                                           setState(() {
-                                            _yawRad = (_yawRad + details.delta.dx * 0.008).clamp(-0.75, 0.75);
-                                            _pitchRad = (_pitchRad + details.delta.dy * 0.006).clamp(-0.55, 0.55);
+                                            _yawRad = (_yawRad + details.delta.dx * 0.008).clamp(
+                                              -0.75,
+                                              0.75,
+                                            );
+                                            _pitchRad = (_pitchRad + details.delta.dy * 0.006)
+                                                .clamp(-0.55, 0.55);
                                           });
                                         }
                                       : null,
                                   onDoubleTap: _selectedView == 0
                                       ? () => setState(() {
-                                            _yawRad = 0.0;
-                                            _pitchRad = 0.0;
-                                          })
+                                          _yawRad = 0.0;
+                                          _pitchRad = 0.0;
+                                        })
                                       : null,
                                   child: Stack(
                                     fit: StackFit.expand,
@@ -1156,7 +769,8 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
                                         painter: HawkEye3DPainter(
                                           points: points,
                                           wicketOutline: outline,
-                                          lbwDecision: widget.lbwDecision,
+                                          // The 3D arcs have no measured depth. Keep the
+                                          // projection on the camera plane only.
                                           bounced: widget.bounced,
                                           ballHeightM: widget.ballHeightM,
                                           ballLateralM: widget.ballLateralM,
@@ -1172,9 +786,14 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
                                           right: 8,
                                           bottom: 8,
                                           child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 3,
+                                            ),
                                             decoration: BoxDecoration(
-                                              color: const Color(0xFF070C18).withValues(alpha: 0.72),
+                                              color: const Color(
+                                                0xFF070C18,
+                                              ).withValues(alpha: 0.72),
                                               borderRadius: BorderRadius.circular(12),
                                             ),
                                             child: Text(
@@ -1193,13 +812,18 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
                                   ),
                                 )
                               : CustomPaint(
-                                  painter: BallPathPainter(points: points, wicketOutline: outline),
+                                  painter: BallPathPainter(
+                                    points: points,
+                                    wicketOutline: outline,
+                                    progress: flightProgress,
+                                    evidence: widget.lbwDecision?.evidence,
+                                  ),
                                   child: const SizedBox.expand(),
                                 ),
                         ),
                       ),
                     ),
-                    if (_selectedView != 3) ...<Widget>[
+                    ...<Widget>[
                       const SizedBox(height: AppSpacing.xs),
                       // Interactive Slow-Mo Scrubber Bar
                       Row(
@@ -1245,33 +869,22 @@ class _BallPathCardState extends State<_BallPathCard> with SingleTickerProviderS
                               ),
                             ),
                           ),
-                          const Text(
-                            '0.25x SLOW-MO',
-                            style: TextStyle(
-                              color: AppColors.inkMuted,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
                         ],
                       ),
-                      const SizedBox(height: AppSpacing.xs),
-                      _HawkEyeSummaryRow(
-                        points: points,
-                        lbwDecision: widget.lbwDecision,
-                        bounced: widget.bounced,
-                      ),
-                    ] else ...<Widget>[
-                      const SizedBox(height: AppSpacing.md),
+                      if (widget.lbwDecision != null) ...<Widget>[
+                        _HawkEyeSummaryRow(
+                          points: points,
+                          lbwDecision: widget.lbwDecision,
+                          bounced: widget.bounced,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        const Text(
+                          'Check for a no-ball, bat first, pad contact and shot attempt before deciding LBW.',
+                        ),
+                      ],
                       Text(
-                        '${pluralize(points.length, 'point')} · '
-                        '${snapshot.samplingFps} per second. The ball is drawn from first '
-                        '(small) to last (large). The amber shape is the wicket.',
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: AppColors.inkMuted),
+                        '${points.length} positions  •  ${snapshot.samplingFps} samples/s',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ],
@@ -1308,7 +921,11 @@ class _HawkEyeSummaryRow extends StatelessWidget {
     final Color pitchColor = pitchedOutsideLeg ? AppColors.pitchGreenDark : AppColors.skyBlueInk;
     final String pitchText = pitchedOutsideLeg
         ? 'Outside Leg'
-        : (bounced == false ? 'Full toss' : 'In-line / Off');
+        : (bounced == false
+              ? 'Full toss'
+              : ev?['pitched_outside_leg'] == false
+              ? 'Line / off'
+              : 'Unknown');
 
     final Color impactColor = impactInLine == null
         ? AppColors.inkMuted
@@ -1321,33 +938,21 @@ class _HawkEyeSummaryRow extends StatelessWidget {
         ? AppColors.ballRed
         : (missing ? AppColors.pitchGreenDark : AppColors.creaseAmberInk);
     final String wicketText = hitting
-        ? 'Hitting (Stumps)'
-        : (missing ? (pitchedOutsideLeg ? 'Not out (Leg)' : 'Missing (Outside)') : 'Projected');
+        ? 'Likely hit'
+        : (missing ? (pitchedOutsideLeg ? 'Check leg' : 'Likely miss') : 'Unclear');
 
     return Row(
       children: <Widget>[
         Expanded(
-          child: _HawkEyePill(
-            label: 'Pitching',
-            value: pitchText,
-            color: pitchColor,
-          ),
+          child: _HawkEyePill(label: 'Pitching', value: pitchText, color: pitchColor),
         ),
         const SizedBox(width: AppSpacing.xs),
         Expanded(
-          child: _HawkEyePill(
-            label: 'Impact',
-            value: impactText,
-            color: impactColor,
-          ),
+          child: _HawkEyePill(label: 'Impact', value: impactText, color: impactColor),
         ),
         const SizedBox(width: AppSpacing.xs),
         Expanded(
-          child: _HawkEyePill(
-            label: 'Wickets',
-            value: wicketText,
-            color: wicketColor,
-          ),
+          child: _HawkEyePill(label: 'Wickets', value: wicketText, color: wicketColor),
         ),
       ],
     );
@@ -1375,7 +980,11 @@ class _HawkEyePill extends StatelessWidget {
         children: <Widget>[
           Text(
             label,
-            style: const TextStyle(fontSize: 10, color: AppColors.inkMuted, fontWeight: FontWeight.w600),
+            style: const TextStyle(
+              fontSize: 10,
+              color: AppColors.inkMuted,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 1),
           Text(
@@ -1448,11 +1057,15 @@ class HawkEye3DPainter extends CustomPainter {
     // Orbit camera projection around pitch midpoint so dragging spins the 3D scene smoothly
     final double pitchZoomY = (1.0 + pitchRad * 0.35).clamp(0.72, 1.28);
     final double bowlerY = size.height * 0.94;
-    final double batterY = (bowlerY - (size.height * 0.64) * pitchZoomY).clamp(size.height * 0.16, size.height * 0.45);
+    final double batterY = (bowlerY - (size.height * 0.64) * pitchZoomY).clamp(
+      size.height * 0.16,
+      size.height * 0.45,
+    );
 
     double halfWidthAt(double t) => size.width * (0.36 - t * 0.24);
     double groundYAt(double t) => bowlerY - t * (bowlerY - batterY);
-    double centerXAt(double t) => size.width * 0.5 + math.sin(yawRad) * (t - 0.5) * (size.width * 0.42);
+    double centerXAt(double t) =>
+        size.width * 0.5 + math.sin(yawRad) * (t - 0.5) * (size.width * 0.42);
 
     Offset groundPoint(double normOffset, double t) {
       return Offset(centerXAt(t) + normOffset * (halfWidthAt(t) * 2.0), groundYAt(t));
@@ -1520,11 +1133,14 @@ class HawkEye3DPainter extends CustomPainter {
     final bool pitchedOutsideLeg = ev?['pitched_outside_leg'] == true;
     final bool? impactInLine = ev?['impact_in_line'] as bool?;
     final String lbwResult = lbwDecision?.automatedResult ?? '';
-    final bool hasLbwVerdict = lbwDecision != null && lbwResult != 'INCONCLUSIVE';
+    final bool hasLbwVerdict =
+        (lbwResult == 'LIKELY_HITTING' || lbwResult == 'LIKELY_MISSING') &&
+        ev?['impact_point'] != null &&
+        ev?['pitched_outside_leg'] != true;
     final bool hitting = lbwResult == 'LIKELY_HITTING';
     final bool missing = lbwResult == 'LIKELY_MISSING';
     final bool impactReached = flightProgress >= 0.72;
-    final bool illuminateStumps = hitting && impactReached;
+    final bool illuminateStumps = hasLbwVerdict && hitting && impactReached;
 
     // 3D Stumps Shading & Ground Shadow
     final List<double> stumpOffsets = <double>[
@@ -1544,7 +1160,12 @@ class HawkEye3DPainter extends CustomPainter {
       );
 
       // Stump wood cylinder with 3D highlight (glows red on LBW hitting impact)
-      final Rect stumpRect = Rect.fromLTRB(sx - stumpRadius, stumpTopY, sx + stumpRadius, stumpBaseY);
+      final Rect stumpRect = Rect.fromLTRB(
+        sx - stumpRadius,
+        stumpTopY,
+        sx + stumpRadius,
+        stumpBaseY,
+      );
       final Paint stumpWoodPaint = Paint()
         ..shader = LinearGradient(
           begin: Alignment.centerLeft,
@@ -1585,7 +1206,7 @@ class HawkEye3DPainter extends CustomPainter {
       );
     }
 
-    if (points.isEmpty) {
+    if (points.length < 2) {
       return;
     }
 
@@ -1614,9 +1235,7 @@ class HawkEye3DPainter extends CustomPainter {
           candIdx = i;
         }
       }
-      if (candIdx != -1 &&
-          maxY > points.first.y + 0.05 &&
-          maxY > points.last.y + 0.03) {
+      if (candIdx != -1 && maxY > points.first.y + 0.05 && maxY > points.last.y + 0.03) {
         bounceIdx = candIdx;
       }
     }
@@ -1650,7 +1269,9 @@ class HawkEye3DPainter extends CustomPainter {
       } else {
         // Full toss: smooth elevated flight reaching measured height at batter
         final double startFrac = math.max(0.58, arrivalHeightFrac + 0.12);
-        heightFrac = startFrac - progress * (startFrac - arrivalHeightFrac) +
+        heightFrac =
+            startFrac -
+            progress * (startFrac - arrivalHeightFrac) +
             math.sin(progress * math.pi) * 0.10;
       }
 
@@ -1664,8 +1285,16 @@ class HawkEye3DPainter extends CustomPainter {
     final int upperIndex = (lowerIndex + 1).clamp(0, count - 1);
     final double segFraction = activeIndex - lowerIndex;
 
-    final Offset currentBallPos = Offset.lerp(ballPositions[lowerIndex], ballPositions[upperIndex], segFraction)!;
-    final Offset currentShadowPos = Offset.lerp(shadowPositions[lowerIndex], shadowPositions[upperIndex], segFraction)!;
+    final Offset currentBallPos = Offset.lerp(
+      ballPositions[lowerIndex],
+      ballPositions[upperIndex],
+      segFraction,
+    )!;
+    final Offset currentShadowPos = Offset.lerp(
+      shadowPositions[lowerIndex],
+      shadowPositions[upperIndex],
+      segFraction,
+    )!;
 
     // Projected Shadow Trail on pitch
     if (lowerIndex > 0 || segFraction > 0) {
@@ -1772,15 +1401,17 @@ class HawkEye3DPainter extends CustomPainter {
       final double midWx = (minWx + maxWx) / 2;
       final double wSpan = math.max(0.02, maxWx - minWx);
       final double hSpan = math.max(0.04, maxWy - minWy);
-      targetOffsetNorm = ((px - midWx) / wSpan) * (stumpSpacing * 2 / math.max(1.0, halfWidthAt(1.0) * 2));
+      targetOffsetNorm =
+          ((px - midWx) / wSpan) * (stumpSpacing * 2 / math.max(1.0, halfWidthAt(1.0) * 2));
       targetHeightFrac = (1.0 - ((py - minWy) / hSpan)).clamp(0.05, 1.15);
     }
 
     final double targetX = hitting
         ? stumpsCenterX + targetOffsetNorm * (stumpSpacing * 2.2)
         : (missing
-            ? stumpsCenterX + ((points.last.x - 0.5) >= 0 ? stumpSpacing * 2.8 : -stumpSpacing * 2.8)
-            : stumpsCenterX + targetOffsetNorm * stumpSpacing * 1.4);
+              ? stumpsCenterX +
+                    ((points.last.x - 0.5) >= 0 ? stumpSpacing * 2.8 : -stumpSpacing * 2.8)
+              : stumpsCenterX + targetOffsetNorm * stumpSpacing * 1.4);
     final double targetY = hitting
         ? stumpBaseY - (stumpBaseY - stumpTopY) * targetHeightFrac.clamp(0.12, 0.92)
         : (missing ? stumpTopY - 12 : stumpTopY + (stumpBaseY - stumpTopY) * 0.5);
@@ -1935,7 +1566,11 @@ class HawkEye3DPainter extends CustomPainter {
     Color hudColor;
     final String pitchLabel = pitchedOutsideLeg
         ? 'OUTSIDE LEG'
-        : (bounced == false ? 'FULL TOSS' : 'IN-LINE');
+        : (bounced == false
+              ? 'FULL TOSS'
+              : ev?['pitched_outside_leg'] == false
+              ? 'LINE / OFF'
+              : 'UNKNOWN');
     final String impactLabel = impactInLine == null
         ? 'IMPACT'
         : (impactInLine ? 'IMPACT: IN-LINE' : 'IMPACT: OUTSIDE');
@@ -1955,9 +1590,7 @@ class HawkEye3DPainter extends CustomPainter {
         hudText = '$impactLabel · HITTING STUMPS';
         hudColor = const Color(0xFFEF4444);
       } else if (missing) {
-        hudText = pitchedOutsideLeg
-            ? 'PITCHED OUTSIDE LEG · NOT OUT'
-            : '$impactLabel · MISSING STUMPS';
+        hudText = pitchedOutsideLeg ? 'CHECK PITCH OUTSIDE LEG' : '$impactLabel · MISSING STUMPS';
         hudColor = const Color(0xFF22C55E);
       } else {
         hudText = '$impactLabel · UMPIRE CALL';
@@ -2034,12 +1667,16 @@ class HawkEye3DPainter extends CustomPainter {
     final double stumpHeight = size.height * 0.36; // 71.1 cm regulation
     final double stumpTopY = groundY - stumpHeight;
 
+    final Map<String, Object?>? ev = lbwDecision?.evidence;
     final String lbwResult = lbwDecision?.automatedResult ?? '';
-    final bool hasLbwVerdict = lbwDecision != null && lbwResult != 'INCONCLUSIVE';
+    final bool hasLbwVerdict =
+        (lbwResult == 'LIKELY_HITTING' || lbwResult == 'LIKELY_MISSING') &&
+        ev?['impact_point'] != null &&
+        ev?['pitched_outside_leg'] != true;
     final bool hitting = lbwResult == 'LIKELY_HITTING';
     final bool missing = lbwResult == 'LIKELY_MISSING';
     final bool impactReached = flightProgress >= 0.72;
-    final bool illuminate = hitting && impactReached;
+    final bool illuminate = hasLbwVerdict && hitting && impactReached;
 
     final Paint stumpPaint = Paint()
       ..color = illuminate ? const Color(0xFFEF4444) : const Color(0xFFFDE68A)
@@ -2075,7 +1712,7 @@ class HawkEye3DPainter extends CustomPainter {
     )..layout();
     bailsTp.paint(canvas, Offset(stumpsX - bailsTp.width - 10, stumpTopY - 10));
 
-    if (points.isEmpty) {
+    if (points.length < 2) {
       return;
     }
 
@@ -2120,9 +1757,7 @@ class HawkEye3DPainter extends CustomPainter {
 
     // Projected continuation to stumps (only when an LBW verdict exists)
     final Offset last = sidePositions.last;
-    final double projTargetY = hitting
-        ? stumpTopY + stumpHeight * 0.45
-        : stumpTopY - 14;
+    final double projTargetY = hitting ? stumpTopY + stumpHeight * 0.45 : stumpTopY - 14;
     final Offset projTarget = Offset(stumpsX, projTargetY);
 
     if (hasLbwVerdict && clamped >= 0.72) {
@@ -2202,8 +1837,16 @@ class HawkEye3DPainter extends CustomPainter {
     final Paint wideLinePaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.45)
       ..strokeWidth = 1;
-    canvas.drawLine(Offset(pitchLeft + 12, stumpsY), Offset(pitchLeft + 12, stumpsY + 28), wideLinePaint);
-    canvas.drawLine(Offset(pitchRight - 12, stumpsY), Offset(pitchRight - 12, stumpsY + 28), wideLinePaint);
+    canvas.drawLine(
+      Offset(pitchLeft + 12, stumpsY),
+      Offset(pitchLeft + 12, stumpsY + 28),
+      wideLinePaint,
+    );
+    canvas.drawLine(
+      Offset(pitchRight - 12, stumpsY),
+      Offset(pitchRight - 12, stumpsY + 28),
+      wideLinePaint,
+    );
 
     // Stumps at top
     final double centerX = size.width * 0.5;
@@ -2215,7 +1858,7 @@ class HawkEye3DPainter extends CustomPainter {
       );
     }
 
-    if (points.isEmpty) {
+    if (points.length < 2) {
       return;
     }
 
@@ -2294,7 +1937,15 @@ class HawkEye3DPainter extends CustomPainter {
 ///
 /// Coordinates are fractions of the picture (0..1), so the drawing scales to any size.
 class BallPathPainter extends CustomPainter {
-  const BallPathPainter({required this.points, required this.wicketOutline});
+  const BallPathPainter({
+    required this.points,
+    required this.wicketOutline,
+    this.progress = 1,
+    this.evidence,
+  });
+
+  final double progress;
+  final Map<String, Object?>? evidence;
 
   final List<PathPoint> points;
 
@@ -2319,7 +1970,8 @@ class BallPathPainter extends CustomPainter {
     Offset scaled(Offset unit) => Offset(unit.dx * size.width, unit.dy * size.height);
 
     if (wicketOutline.length >= 3) {
-      final Path path = Path()..moveTo(scaled(wicketOutline.first).dx, scaled(wicketOutline.first).dy);
+      final Path path = Path()
+        ..moveTo(scaled(wicketOutline.first).dx, scaled(wicketOutline.first).dy);
       for (final Offset corner in wicketOutline.skip(1)) {
         final Offset point = scaled(corner);
         path.lineTo(point.dx, point.dy);
@@ -2336,10 +1988,13 @@ class BallPathPainter extends CustomPainter {
         );
     }
 
-    if (points.length > 1) {
-      final Path line = Path()
-        ..moveTo(points.first.x * size.width, points.first.y * size.height);
-      for (final PathPoint point in points.skip(1)) {
+    if (points.isEmpty) return;
+    final double cutoff =
+        points.first.timeMs + (points.last.timeMs - points.first.timeMs) * progress;
+    final List<PathPoint> shown = points.where((p) => p.timeMs <= cutoff).toList();
+    if (shown.length > 1) {
+      final Path line = Path()..moveTo(points.first.x * size.width, points.first.y * size.height);
+      for (final PathPoint point in shown.skip(1)) {
         line.lineTo(point.x * size.width, point.y * size.height);
       }
       canvas.drawPath(
@@ -2352,7 +2007,7 @@ class BallPathPainter extends CustomPainter {
     }
 
     final int last = points.length - 1;
-    for (int i = 0; i < points.length; i++) {
+    for (int i = 0; i < shown.length; i++) {
       final PathPoint point = points[i];
       final double growth = last == 0 ? 1 : i / last;
       final double radius = 3 + 4 * growth;
@@ -2363,6 +2018,48 @@ class BallPathPainter extends CustomPainter {
       );
     }
 
+    Offset? marker(String key) {
+      final Object? raw = evidence?[key];
+      if (raw is! Map) return null;
+      final Object? x = raw['x'];
+      final Object? y = raw['y'];
+      if (x is! num ||
+          y is! num ||
+          !x.isFinite ||
+          !y.isFinite ||
+          x < 0 ||
+          x > 1 ||
+          y < 0 ||
+          y > 1) {
+        return null;
+      }
+      return scaled(Offset(x.toDouble(), y.toDouble()));
+    }
+
+    if (progress >= 0.999) {
+      final Offset? impact = marker('impact_point');
+      final Offset? pitch = marker('bounce_point');
+      final Offset? target = marker('projected_hit_point');
+      final Paint ring = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5;
+      if (pitch != null) canvas.drawCircle(pitch, 9, ring..color = AppColors.pitchGreenDark);
+      if (impact != null) {
+        canvas.drawCircle(impact, 10, ring..color = AppColors.brandPrimary);
+        if (target != null) {
+          final Offset vector = target - impact;
+          final double length = vector.distance;
+          for (double d = 0; d < length; d += 9) {
+            canvas.drawLine(
+              impact + vector * (d / length),
+              impact + vector * (math.min(d + 5, length) / length),
+              ring,
+            );
+          }
+          canvas.drawCircle(target, 6, ring);
+        }
+      }
+    }
     canvas.drawRect(
       frame.deflate(0.5),
       Paint()
@@ -2374,6 +2071,8 @@ class BallPathPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(BallPathPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.evidence != evidence ||
       !listEquals(oldDelegate.points, points) ||
       !listEquals(oldDelegate.wicketOutline, wicketOutline);
 }
@@ -2411,10 +2110,10 @@ class _ReplayCardState extends ConsumerState<_ReplayCard> {
         matchId: widget.matchId,
         deliveryId: widget.deliveryId,
       );
-      ref.invalidate(replayLookupProvider(widget.deliveryId));
       if (!mounted) {
         return;
       }
+      ref.invalidate(replayLookupProvider(widget.deliveryId));
       setState(() => _downloading = false);
       await context.push<void>(Routes.replay(widget.matchId, id));
     } on Object catch (error) {
@@ -2464,7 +2163,7 @@ class _ReplayCardState extends ConsumerState<_ReplayCard> {
               Text(
                 local
                     ? 'Watch the ball again with its path, the batter’s waist and shoulder lines '
-                        'and the measured height.'
+                          'and the measured height.'
                     : 'The replay of this ball is saved online. Download it to watch it here.',
                 style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
               ),

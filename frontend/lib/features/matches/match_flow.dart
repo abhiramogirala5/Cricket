@@ -83,8 +83,8 @@ MatchStep nextMatchStep(
       if (markByHand) {
         return const MatchStep(
           kind: MatchStepKind.scan,
-          label: 'Mark the stumps',
-          hint: 'Show the camera where the stumps are, or skip it and score by hand.',
+          label: 'Mark the wicket',
+          hint: 'Outline the wicket and choose the ball, or score by hand.',
         );
       }
       return const MatchStep(

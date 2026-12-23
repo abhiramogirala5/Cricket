@@ -1,0 +1,13 @@
+session,ball,venue,device,wicket,feature,truth,prediction
+trial1,1,apartment,phoneA,chair,wide,,
+trial1,1,apartment,phoneA,chair,edge,,
+trial1,2,apartment,phoneA,chair,wide,,
+trial1,2,apartment,phoneA,chair,edge,,
+trial1,3,apartment,phoneA,chair,wide,,
+trial1,3,apartment,phoneA,chair,edge,,
+trial1,4,apartment,phoneA,chair,wide,,
+trial1,4,apartment,phoneA,chair,edge,,
+trial1,5,apartment,phoneA,chair,wide,,
+trial1,5,apartment,phoneA,chair,edge,,
+trial1,6,apartment,phoneA,chair,wide,,
+trial1,6,apartment,phoneA,chair,edge,,

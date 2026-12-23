@@ -83,6 +83,7 @@ void main() {
 
       expect(found.availability, ReplayAvailability.online);
       expect(found.replayId, 'remote-1');
+      expect(api.calls, <String>['list:d1']);
     });
 
     test('a record whose file is gone falls back to the server', () async {

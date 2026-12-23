@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:gully_umpire/core/utils/app_log.dart';
 
@@ -64,8 +65,17 @@ final class AppConfig extends Equatable {
     );
   }
 
+  /// Development-only, local scoring and real Android camera without a server.
+  static const fieldTrial = AppConfig(
+    environment: AppEnvironment.development,
+    apiBaseUrl: '',
+    enableEdgeReview: true,
+    enableLbwReview: true,
+  );
+
   /// Loads `.env` from the asset bundle. A missing file yields safe local-mode defaults.
   static Future<AppConfig> load() async {
+    if (kDebugMode && const bool.fromEnvironment('GULLY_FIELD_TRIAL')) return fieldTrial;
     try {
       await dotenv.load(fileName: '.env');
     } on Object catch (error, stackTrace) {
@@ -121,12 +131,12 @@ final class AppConfig extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        environment,
-        apiBaseUrl,
-        simulateCv,
-        enableLiveCv,
-        enableEdgeReview,
-        enableLbwReview,
-        httpTimeout,
-      ];
+    environment,
+    apiBaseUrl,
+    simulateCv,
+    enableLiveCv,
+    enableEdgeReview,
+    enableLbwReview,
+    httpTimeout,
+  ];
 }

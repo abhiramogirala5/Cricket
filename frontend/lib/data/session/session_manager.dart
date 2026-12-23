@@ -77,7 +77,11 @@ final class SessionManager {
         _client = client,
         _account = client == null ? null : AccountApi(client),
         _connectivity = connectivity,
-        _networkGrace = networkGrace;
+        _networkGrace = networkGrace {
+    _expiry = _keeper.expired.listen((_) {
+      if (_keeper.current == null) _view.active?.syncEngine?.requireSignIn();
+    });
+  }
 
   final SessionKeeper _keeper;
   final StoreOpener _openStore;
@@ -89,6 +93,7 @@ final class SessionManager {
   final AccountApi? _account;
   final ConnectivityMonitor? _connectivity;
   final Duration _networkGrace;
+  late final StreamSubscription<void> _expiry;
 
   final StreamController<SessionView> _changes = StreamController<SessionView>.broadcast();
   SessionView _view = SessionView.signedOut;
@@ -136,7 +141,7 @@ final class SessionManager {
           password: password,
           displayName: displayName.trim(),
         );
-        return _begin(result);
+        return _begin(result, newlyRegistered: true);
       });
 
   Future<SessionView> login({required String email, required String password}) =>
@@ -146,18 +151,27 @@ final class SessionManager {
         return _begin(result);
       });
 
-  Future<SessionView> _begin(AuthResult result) async {
+  Future<SessionView> _begin(AuthResult result, {bool newlyRegistered = false}) async {
     final ActiveSession? current = _view.active;
-    await _keeper.save(StoredSession(tokens: result.tokens, user: result.user));
+    // Drain the previous account's workers while they still have their own credentials.
+    if (current != null && current.userId != result.user.id) {
+      await _close(current);
+    }
+    try {
+      await _keeper.save(StoredSession(tokens: result.tokens, user: result.user));
+    } on Object {
+      if (current != null && current.userId == result.user.id) await _close(current);
+      await _keeper.clear();
+      _publish(SessionView.signedOut);
+      rethrow;
+    }
     if (current != null && current.userId == result.user.id) {
       // The session had ended and the same account signed in again. Its data is already open
       // and whatever was waiting to be sent can go now.
       _publish(SessionView(active: current, user: result.user));
       _track(_forceSync(current));
+      current.replayUploader?.kick();
       return _view;
-    }
-    if (current != null) {
-      await _close(current);
     }
     final ActiveSession opened;
     try {
@@ -169,7 +183,7 @@ final class SessionManager {
       rethrow;
     }
     _publish(SessionView(active: opened, user: result.user));
-    _track(_afterOpen(opened, refreshProfile: false));
+    _track(_afterOpen(opened, refreshProfile: false, newlyRegistered: newlyRegistered));
     return _view;
   }
 
@@ -272,7 +286,9 @@ final class SessionManager {
       isLocal: !syncs,
       store: store,
       roster: RosterRepository(store: store, clock: _clock, ids: _ids, syncEnabled: syncs),
-      matches: MatchRepository(store: store, clock: _clock, ids: _ids, syncEnabled: syncs),
+      matches: MatchRepository(
+        store: store, clock: _clock, ids: _ids, syncEnabled: syncs, replays: replays,
+      ),
       syncEngine: client == null
           ? null
           : SyncEngine(
@@ -290,6 +306,7 @@ final class SessionManager {
           : ReplayUploader(
               store: replays,
               api: HttpReplayApi(client),
+              clock: _clock,
               connectivity: _connectivity ?? const AlwaysOnlineMonitor(),
             ),
     );
@@ -304,16 +321,29 @@ final class SessionManager {
   }
 
   /// Background work after an account was opened. Nothing here may stop the user from working.
-  Future<void> _afterOpen(ActiveSession active, {required bool refreshProfile}) async {
+  Future<void> _afterOpen(
+    ActiveSession active, {
+    required bool refreshProfile,
+    bool newlyRegistered = false,
+  }) async {
     try {
       await active.syncEngine?.start();
       await active.replayUploader?.start();
       final RestoreService? restore = active.restoreService;
+      if (newlyRegistered) {
+        // Registration creates an empty account. There is no remote roster or match history yet.
+        await active.store.transaction(
+          (writer) => writer.setMeta(RestoreService.restoredMetaKey, _clock.now().toIso8601String()),
+          notify: false,
+        );
+        return;
+      }
+      if (_connectivity != null && !await _connectivity.isOnline()) return;
       if (restore != null && await active.store.meta(RestoreService.restoredMetaKey) == null) {
         await restore.restoreMissing();
       }
       final AccountApi? account = _account;
-      if (refreshProfile && account != null) {
+      if (refreshProfile && account != null && identical(_view.active, active) && !_disposed) {
         final UserProfile user = await account.me();
         if (identical(_view.active, active) && !_disposed) {
           await _keeper.updateUser(user);
@@ -378,6 +408,7 @@ final class SessionManager {
 
   Future<void> dispose() async {
     _disposed = true;
+    await _expiry.cancel();
     final ActiveSession? active = _view.active;
     if (active != null) {
       await _close(active);

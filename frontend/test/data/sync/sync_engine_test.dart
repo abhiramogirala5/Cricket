@@ -391,6 +391,50 @@ void main() {
   });
 
   group('a request the server refuses as a whole', () {
+    test('a 100-event payload over the size limit needs only two smaller requests', () async {
+      await queue(100);
+      api.handler = (List<OutboxEvent> events) async {
+        if (events.length > 50) {
+          throw const ApiException(code: 'PAYLOAD_TOO_LARGE', message: 'large', statusCode: 413);
+        }
+        return SyncPushResponse(results: FakeSyncApi.allApplied(events));
+      };
+
+      expect((await engine.syncNow()).accepted, 100);
+      expect(api.calls.map((batch) => batch.length), <int>[100, 50, 50]);
+      expect(api.calls.skip(1).expand((batch) => batch), api.calls.first);
+      expect(await store.pendingOutboxCount(), 0);
+    });
+
+    test('splitting cannot send later changes past a failed event of the same match', () async {
+      await queue(3, matchId: 'm1');
+      await queue(1, matchId: 'm2', from: 4);
+      api.handler = (List<OutboxEvent> events) async {
+        if (events.any((e) => e.eventId == 'e2')) {
+          throw const ApiException(code: 'VALIDATION_ERROR', message: 'bad', statusCode: 422);
+        }
+        return SyncPushResponse(results: FakeSyncApi.allApplied(events));
+      };
+
+      final SyncRunSummary result = await engine.syncNow();
+      expect(result.accepted, 2);
+      expect(result.rejected, 1);
+      expect(api.calls.skip(1).expand((batch) => batch), isNot(contains('e3')));
+      expect(await store.pendingOutboxCount(), 1);
+    });
+
+    for (final int status in <int>[200, 404, 408, 429]) {
+      test('unexpected HTTP $status keeps the batch queued without retrying each event', () async {
+        await queue(5);
+        api.handler = (_) async =>
+            throw ApiException(code: 'HTTP_$status', message: 'proxy', statusCode: status);
+        expect((await engine.syncNow()).outcome, SyncRunOutcome.failedServer);
+        expect((await engine.syncNow()).outcome, SyncRunOutcome.skippedBackoff);
+        expect(api.calls, hasLength(1));
+        expect(await store.pendingOutboxCount(), 5);
+      });
+    }
+
     test('is split up so that one bad event cannot block the others', () async {
       await queue(3);
       api.handler = (List<OutboxEvent> events) async {

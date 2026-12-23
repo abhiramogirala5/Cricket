@@ -100,8 +100,17 @@ class LocalWriter extends LocalReader {
 
   /// Removes a match and everything that belongs to it. Teams and players stay (the roster is
   /// shared between matches).
-  Future<void> deleteMatchData(String matchId) async {
+  Future<List<String>> deleteMatchData(String matchId) async {
     final List<Object?> args = <Object?>[matchId];
+    final replayFiles = await executor.query(
+      'replay_packs', columns: ['file_name'], where: 'match_id = ?', whereArgs: args,
+    );
+    await executor.delete('replay_packs', where: 'match_id = ?', whereArgs: args);
+    await executor.delete(
+      'meta',
+      where: 'key IN (?, ?, ?)',
+      whereArgs: ['live_zoom:$matchId', 'live_measured_ft:$matchId', 'live_ball:$matchId'],
+    );
     const String deliveriesOfMatch = 'SELECT d.id FROM deliveries d '
         'JOIN innings i ON i.id = d.innings_id WHERE i.match_id = ?';
     await executor.rawDelete(
@@ -123,6 +132,7 @@ class LocalWriter extends LocalReader {
     await executor.delete('match_rules', where: 'match_id = ?', whereArgs: args);
     await executor.delete('match_players', where: 'match_id = ?', whereArgs: args);
     await executor.delete('matches', where: 'id = ?', whereArgs: args);
+    return [for (final row in replayFiles) row['file_name']! as String];
   }
 
   /// Writes every part of a restored match (no outbox events: the server already has them).

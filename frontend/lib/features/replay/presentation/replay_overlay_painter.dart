@@ -180,7 +180,7 @@ class ReplayOverlayPainter extends CustomPainter {
         canvas,
         size,
         trackPointNear(meta, contactMs),
-        'Path changed',
+        'Possible contact',
         AppColors.skyBlue,
         labelDy: 8,
       );

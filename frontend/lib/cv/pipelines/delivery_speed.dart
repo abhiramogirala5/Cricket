@@ -42,14 +42,14 @@ final class DepthSpeedConfig extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        minPoints,
-        minSpanMs,
-        maxRelativeUncertainty,
-        distanceRelativeError,
-        heightRelativeError,
-        minDistanceM,
-        maxDistanceM,
-      ];
+    minPoints,
+    minSpanMs,
+    maxRelativeUncertainty,
+    distanceRelativeError,
+    heightRelativeError,
+    minDistanceM,
+    maxDistanceM,
+  ];
 }
 
 /// The speed of the ball from how fast it shrinks in the picture.
@@ -112,8 +112,9 @@ SpeedEstimate? estimateDepthSpeed({
   }
 
   final int t0 = segment.first.timestampMs;
-  final List<double> seconds =
-      segment.map<double>((BallObservation o) => (o.timestampMs - t0) / 1000.0).toList();
+  final List<double> seconds = segment
+      .map<double>((BallObservation o) => (o.timestampMs - t0) / 1000.0)
+      .toList();
   final LinearFit? depth = fitLinear(
     seconds,
     segment.map<double>((BallObservation o) => 1.0 / o.diameter).toList(),
@@ -156,7 +157,9 @@ SpeedEstimate? estimateDepthSpeed({
     alongM * alongM + sideways.slope * sideways.slope + upDown.slope * upDown.slope,
   );
   final double kmph = metresPerSecond * 3.6;
-  if (!kmph.isFinite || kmph < SpeedEstimator.minPlausibleKmph || kmph > SpeedEstimator.maxPlausibleKmph) {
+  if (!kmph.isFinite ||
+      kmph < SpeedEstimator.minPlausibleKmph ||
+      kmph > SpeedEstimator.maxPlausibleKmph) {
     return null;
   }
 
@@ -173,15 +176,7 @@ SpeedEstimate? estimateDepthSpeed({
     0,
     SpeedEstimator.maxConfidence,
   );
-  final double releaseKmph = kmph * 1.06;
-  final double creaseKmph = kmph * (bounce.bounced ? 0.78 : 0.92);
-  return SpeedEstimate(
-    kmph: kmph,
-    confidence: confidence,
-    uncertaintyKmph: kmph * relative,
-    releaseKmph: releaseKmph,
-    creaseKmph: creaseKmph,
-  );
+  return SpeedEstimate(kmph: kmph, confidence: confidence, uncertaintyKmph: kmph * relative);
 }
 
 /// Estimates the ball speed from the Time-Of-Flight (TOF) between release and arrival,
@@ -219,8 +214,7 @@ SpeedEstimate? estimateTimeOfFlightSpeed({
   final List<BallObservation> preBounce = observations
       .where(
         (BallObservation o) =>
-            o.timestampMs <= arrivalMs &&
-            (bounceMs == null || o.timestampMs <= bounceMs),
+            o.timestampMs <= arrivalMs && (bounceMs == null || o.timestampMs <= bounceMs),
       )
       .toList();
   if (preBounce.length < 3) {
@@ -251,11 +245,7 @@ SpeedEstimate? estimateTimeOfFlightSpeed({
   // A bowling release point occurs at the bowling crease (typically 1.2 to 2.8 m ahead of camera).
   // Clamping within [0.05, 0.45] preserves realistic bowling geometry while preventing noisy/small
   // diameter readings from assuming the ball started 80% down the pitch.
-  final double depthRatio = clampDouble(
-    planeDiameter / medianFirstDiameter,
-    0.05,
-    0.45,
-  );
+  final double depthRatio = clampDouble(planeDiameter / medianFirstDiameter, 0.05, 0.45);
   final double zStart = cameraToBatterM * depthRatio;
   final double deltaZ = cameraToBatterM - zStart;
   if (!(deltaZ > 0)) {
@@ -316,14 +306,5 @@ SpeedEstimate? estimateTimeOfFlightSpeed({
     SpeedEstimator.maxConfidence,
   );
 
-  final double releaseKmph = kmph * 1.06;
-  final double creaseKmph = kmph * (bounce.bounced ? 0.78 : 0.92);
-  return SpeedEstimate(
-    kmph: kmph,
-    confidence: confidence,
-    uncertaintyKmph: kmph * relative,
-    releaseKmph: releaseKmph,
-    creaseKmph: creaseKmph,
-  );
+  return SpeedEstimate(kmph: kmph, confidence: confidence, uncertaintyKmph: kmph * relative);
 }
-

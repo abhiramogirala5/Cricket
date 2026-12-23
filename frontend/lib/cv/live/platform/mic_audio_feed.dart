@@ -23,6 +23,7 @@ final class MicAudioFeed {
   Future<void> start({
     required AcousticImpulseDetector detector,
     required int Function() timestampMs,
+    required double? Function() distanceM,
   }) async {
     if (_stopped || !Platform.isAndroid) {
       return;
@@ -41,9 +42,9 @@ final class MicAudioFeed {
           final Uint8List aligned = event.offsetInBytes.isEven ? event : Uint8List.fromList(event);
           final Int16List pcm = aligned.buffer.asInt16List(aligned.offsetInBytes, sampleCount);
           final int durationMs = (sampleCount * 1000) ~/ detector.config.sampleRate;
-          // Subtract ~35 ms to compensate for speed-of-sound pitch delay (~40 ms over 14 m)
-          // and Android AudioRecord chunk buffering latency relative to camera frame timestamps.
-          final int chunkStartMs = math.max(0, timestampMs() - durationMs - 35);
+          // Approximate acoustic propagation only. Device buffering is unknown.
+          final int delayMs = ((distanceM() ?? 0) * 1000 / 343).round();
+          final int chunkStartMs = math.max(0, timestampMs() - durationMs - delayMs);
           detector.processPcm16(samples: pcm, timestampMs: chunkStartMs);
         },
         onError: (_) {

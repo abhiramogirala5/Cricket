@@ -233,6 +233,54 @@ void main() {
       expect(refreshCalls, 1);
     });
 
+    test('a late 401 reuses tokens rotated by an earlier request', () async {
+      final Completer<void> waiting = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      adapter.onRequest = (RequestOptions options) async {
+        if (options.uri.path.endsWith('/auth/refresh')) {
+          return jsonReply(200, tokenPair('access-2', 'refresh-2'));
+        }
+        if (options.headers['Authorization'] == 'Bearer access-1') {
+          if (options.uri.path.endsWith('/teams')) {
+            waiting.complete();
+            await release.future;
+          }
+          return jsonReply(401, errorEnvelope('TOKEN_EXPIRED', 'expired'));
+        }
+        return emptyReply(204);
+      };
+      final Future<Object?> slow = client.send('GET', '/teams');
+      await waiting.future;
+      await client.send('GET', '/players');
+      release.complete();
+      await slow;
+      expect(adapter.paths.where((p) => p.endsWith('/auth/refresh')), hasLength(1));
+    });
+
+    test('a replaced session cannot receive tokens or retries from the previous login', () async {
+      final Completer<void> waiting = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      adapter.onRequest = (RequestOptions options) async {
+        if (options.uri.path.endsWith('/auth/refresh')) {
+          waiting.complete();
+          await release.future;
+          return jsonReply(200, tokenPair('old-access', 'old-refresh'));
+        }
+        return jsonReply(401, errorEnvelope('TOKEN_EXPIRED', 'expired'));
+      };
+      final Future<Object?> oldRequest = client.send('POST', '/sync/push');
+      await waiting.future;
+      final StoredSession replacement = signedIn.copyWith(
+        tokens: const AuthTokens(accessToken: 'new-access', refreshToken: 'new-refresh'),
+      );
+      await keeper.save(replacement);
+      release.complete();
+      await expectLater(oldRequest, throwsA(isA<SessionExpiredException>()));
+      expect(keeper.current, replacement);
+      expect(await storage.read(), replacement);
+      expect(adapter.paths, hasLength(2));
+    });
+
     test('a refused refresh token ends the session', () async {
       int expiredEvents = 0;
       final StreamSubscription<void> subscription = keeper.expired.listen((_) => expiredEvents += 1);

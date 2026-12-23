@@ -6,6 +6,7 @@ import 'package:gully_umpire/cv/device/device_policy.dart';
 import 'package:gully_umpire/cv/geometry/polygon.dart';
 import 'package:gully_umpire/cv/live/ball_kind.dart';
 import 'package:gully_umpire/cv/live/live_tracker.dart';
+import 'package:gully_umpire/cv/live/pitch_calibration.dart';
 import 'package:gully_umpire/cv/live/replay_codec.dart';
 import 'package:gully_umpire/cv/live/replay_meta.dart';
 import 'package:gully_umpire/cv/live/vision_protocol.dart';
@@ -19,7 +20,7 @@ import 'package:gully_umpire/domain/decisions/wicket_family.dart';
 import 'package:gully_umpire/domain/models/enums.dart';
 
 /// Version label stored with the suggestions that the live camera produced.
-const String liveModelVersion = 'live-motion-1';
+const String liveModelVersion = 'live-hybrid-5';
 
 /// What the live analysis needs to know about the match right now.
 final class LiveInputs extends Equatable {
@@ -28,6 +29,7 @@ final class LiveInputs extends Equatable {
     required this.rules,
     required this.batsmanHeightM,
     required this.ballKind,
+    this.strikerId,
     this.hasDeclaredHeight = true,
     this.battingHand = BattingHand.unknown,
     this.bouncersBowledThisOver = 0,
@@ -35,6 +37,7 @@ final class LiveInputs extends Equatable {
     this.wicketConfidence = 0.9,
     this.wicketFamily,
     this.cameraToBatterM,
+    this.pitchCalibration,
     this.trackDeliveries = true,
   });
 
@@ -49,6 +52,7 @@ final class LiveInputs extends Equatable {
 
   /// Whether [batsmanHeightM] was entered explicitly for this player.
   final bool hasDeclaredHeight;
+  final String? strikerId;
 
   /// Handedness of the striker for off-side vs leg-side wide & LBW rules.
   final BattingHand battingHand;
@@ -68,8 +72,9 @@ final class LiveInputs extends Equatable {
   final WicketFamily? wicketFamily;
 
   /// How far the phone stands from the batter (metres), or null when the umpire has not said. The
-  /// ball speed is measured from it; without it no speed is shown.
+  /// measured distance takes priority over a camera estimate.
   final double? cameraToBatterM;
+  final PitchCalibration? pitchCalibration;
 
   /// Whether delivery tracking is active (disabled while marking the wicket).
   final bool trackDeliveries;
@@ -90,7 +95,8 @@ final class LiveInputs extends Equatable {
       readiness: outline == null
           ? ScanReadiness.reposition
           : ScanReadiness.fromConfidence(wicketConfidence),
-      cameraToBatterM: cameraToBatterM,
+      cameraToBatterM: cameraToBatterM ?? (hasDeclaredHeight ? pitchCalibration?.cameraM : null),
+      distanceEstimated: cameraToBatterM == null && pitchCalibration != null && hasDeclaredHeight,
     );
   }
 
@@ -106,10 +112,12 @@ final class LiveInputs extends Equatable {
     double? wicketConfidence,
     WicketFamily? wicketFamily,
     double? cameraToBatterM,
+    PitchCalibration? pitchCalibration,
     bool? trackDeliveries,
     bool withoutDistance = false,
   }) {
     return LiveInputs(
+      strikerId: strikerId,
       policy: policy ?? this.policy,
       rules: rules ?? this.rules,
       batsmanHeightM: batsmanHeightM ?? this.batsmanHeightM,
@@ -120,6 +128,7 @@ final class LiveInputs extends Equatable {
       wicket: wicket ?? this.wicket,
       wicketConfidence: wicketConfidence ?? this.wicketConfidence,
       wicketFamily: wicketFamily ?? this.wicketFamily,
+      pitchCalibration: withoutDistance ? null : pitchCalibration ?? this.pitchCalibration,
       cameraToBatterM: withoutDistance ? null : cameraToBatterM ?? this.cameraToBatterM,
       trackDeliveries: trackDeliveries ?? this.trackDeliveries,
     );
@@ -127,19 +136,21 @@ final class LiveInputs extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        policy,
-        rules,
-        batsmanHeightM,
-        hasDeclaredHeight,
-        battingHand,
-        bouncersBowledThisOver,
-        ballKind,
-        wicket,
-        wicketConfidence,
-        wicketFamily,
-        cameraToBatterM,
-        trackDeliveries,
-      ];
+    policy,
+    rules,
+    batsmanHeightM,
+    strikerId,
+    hasDeclaredHeight,
+    battingHand,
+    bouncersBowledThisOver,
+    ballKind,
+    wicket,
+    wicketConfidence,
+    wicketFamily,
+    cameraToBatterM,
+    pitchCalibration,
+    trackDeliveries,
+  ];
 }
 
 /// One delivery that the camera followed, with what the app made of it.
@@ -172,15 +183,18 @@ final class LiveDeliveryResult {
 ///
 /// [poses] are the batter poses measured before and during the delivery.
 Future<LiveDeliveryResult> analyseLiveDelivery({
+  List<List<num>> modelPoints = const [],
   required DecodedCapture decoded,
   required List<PoseSample> poses,
   required LiveInputs inputs,
   required int nowMs,
   Future<List<AudioImpulse>> Function(int fromMs, int toMs)? impulseLookup,
+  List<int?> Function(int contactMs)? peakLookup,
 }) async {
   final LiveDeliveryCapture capture = decoded.capture;
-  final DeliveryPipelineConfig config =
-      DeliveryPipelineConfig.live(ballDiameterM: inputs.ballKind.diameterM);
+  final DeliveryPipelineConfig config = DeliveryPipelineConfig.live(
+    ballDiameterM: inputs.ballKind.diameterM,
+  );
   final DeliveryAnalysis analysis = await interpretDelivery(
     observations: capture.observations,
     detectorRunTimes: capture.frameTimesMs,
@@ -190,10 +204,19 @@ Future<LiveDeliveryResult> analyseLiveDelivery({
     modelVersion: liveModelVersion,
     isMock: false,
     framesProcessed: capture.framesProcessed,
+    frameHeight: capture.frameHeight,
     impulseLookup: impulseLookup,
+    peakLookup: peakLookup,
     config: config,
   );
+  final calibration = inputs.pitchCalibration;
+  final measured = inputs.cameraToBatterM;
   final ReplayMeta meta = ReplayMeta.fromAnalysis(
+    setupNote: measured != null
+        ? 'Entered phone-to-batter distance ${measured.toStringAsFixed(1)} m.'
+        : calibration != null && inputs.hasDeclaredHeight
+        ? 'Estimated pitch ${calibration.pitchM.toStringAsFixed(1)} m · phone to batter ${calibration.cameraM.toStringAsFixed(1)} m · setup tilt ${calibration.view.tiltDegrees.round()}°.'
+        : null,
     analysis: analysis,
     ballKind: inputs.ballKind,
     aspectRatio: capture.aspectRatio,
@@ -208,7 +231,12 @@ Future<LiveDeliveryResult> analyseLiveDelivery({
     capture: capture,
     analysis: analysis,
     meta: meta,
-    replay: pack == null ? null : ReplayCodec.attachMeta(pack, meta.toJson()),
+    replay: pack == null
+        ? null
+        : ReplayCodec.attachMeta(pack, {
+            ...meta.toJson(),
+            if (modelPoints.isNotEmpty) 'reviewBoxCentersV1': modelPoints,
+          }),
     receivedAtMs: nowMs,
   );
 }

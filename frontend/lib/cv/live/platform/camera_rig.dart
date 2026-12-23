@@ -1,9 +1,10 @@
 import 'dart:async';
 
 import 'package:camera/camera.dart';
-import 'package:flutter/services.dart' show DeviceOrientation;
+import 'package:flutter/services.dart' show DeviceOrientation, EventChannel;
 import 'package:gully_umpire/cv/live/batter_pose_estimator.dart';
 import 'package:gully_umpire/cv/live/frame_source.dart';
+import 'package:gully_umpire/cv/live/pitch_calibration.dart';
 
 /// Why the phone's camera could not be used (already in plain words).
 final class CameraRigException extends FrameSourceException {
@@ -13,17 +14,23 @@ final class CameraRigException extends FrameSourceException {
 /// The phone's back camera, delivering pictures to the live umpire session.
 ///
 /// It asks for NV21 pictures (what the body-pose model reads and what holds the brightness plane
-/// the ball tracker needs), at about 30 pictures per second, and turns each into a
+/// the ball tracker needs), at the requested rate, and turns each into a
 /// [RawCameraFrame] that says how it has to be rotated to be upright.
 final class CameraRig implements FrameSource {
-  CameraRig._(this.controller, this._description, this._clock);
+  CameraRig._(this.controller, this._description, this._clock, this._fps, this._preset);
+  final int _fps;
+  final ResolutionPreset _preset;
 
   /// The camera controller, for showing the preview.
-  final CameraController controller;
+  CameraController controller;
   final CameraDescription _description;
   final Stopwatch _clock;
 
   Timer? _lockTimer;
+  static const _pitchChannel = EventChannel('com.gullyumpire.gully_umpire/pitch');
+  StreamSubscription<dynamic>? _pitchSubscription;
+  List<double>? _sensor;
+  int _sensorMs = -1000;
   bool _streaming = false;
   bool _disposed = false;
 
@@ -38,7 +45,10 @@ final class CameraRig implements FrameSource {
 
   /// Opens the back camera. Throws a [CameraRigException] with a message for the person when the
   /// permission is refused or no camera is available.
-  static Future<CameraRig> open({int fps = 30, ResolutionPreset preset = ResolutionPreset.high}) async {
+  static Future<CameraRig> open({
+    int fps = 30,
+    ResolutionPreset preset = ResolutionPreset.high,
+  }) async {
     final List<CameraDescription> cameras;
     try {
       cameras = await availableCameras();
@@ -70,16 +80,19 @@ final class CameraRig implements FrameSource {
       } catch (_) {
         // Ignore surface release errors during failed initialization
       }
+      if (fps > 30 && !(error is CameraException && error.code.startsWith('CameraAccess'))) {
+        return open(fps: 30, preset: preset);
+      }
       if (error is CameraException) {
         throw CameraRigException(_describe(error));
       }
       throw CameraRigException('The camera could not be opened: $error');
     }
-    final CameraRig rig = CameraRig._(controller, back, Stopwatch()..start());
+    final CameraRig rig = CameraRig._(controller, back, Stopwatch()..start(), fps, preset);
     try {
       rig.minZoom = await controller.getMinZoomLevel();
       rig.maxZoom = await controller.getMaxZoomLevel();
-      rig._zoom = rig.minZoom;
+      rig._zoom = 1.0.clamp(rig.minZoom, rig.maxZoom);
     } on CameraException {
       // Zoom is optional.
     }
@@ -109,7 +122,7 @@ final class CameraRig implements FrameSource {
       return;
     }
     bool reported = false;
-    await controller.startImageStream((CameraImage image) {
+    void deliver(CameraImage image) {
       if (_disposed) {
         return;
       }
@@ -117,13 +130,51 @@ final class CameraRig implements FrameSource {
       if (frame == null) {
         if (!reported) {
           reported = true;
-          onProblem?.call('This phone\'s camera does not deliver the picture format the app needs.');
+          onProblem?.call(
+            'This phone\'s camera does not deliver the picture format the app needs.',
+          );
         }
         return;
       }
       onFrame(frame);
-    });
+    }
+
+    try {
+      await controller.startImageStream(deliver);
+    } on CameraException catch (error) {
+      if (_fps <= 30 || error.code.startsWith('CameraAccess')) rethrow;
+      await controller.dispose();
+      if (_disposed) return;
+      controller = CameraController(
+        _description,
+        _preset,
+        enableAudio: false,
+        fps: 30,
+        imageFormatGroup: ImageFormatGroup.nv21,
+      );
+      await controller.initialize();
+      final wanted = _zoom;
+      _zoom = 1.0;
+      await setZoom(wanted);
+      await controller.startImageStream(deliver);
+    }
     _streaming = true;
+    _pitchSubscription = _pitchChannel
+        .receiveBroadcastStream(_description.name)
+        .listen(
+          (dynamic raw) {
+            if (raw is List && raw.length == 6 && raw.every((v) => v is double)) {
+              _sensor = raw.cast<double>();
+              _sensorMs = _clock.elapsedMilliseconds;
+            }
+          },
+          onError: (Object _) {
+            _sensor = null;
+          },
+          onDone: () {
+            _sensor = null;
+          },
+        );
     // A scene far away does not need the camera to hunt for focus (or to change its exposure,
     // which the tracker would see as the whole picture changing) while the ball flies past.
     _lockTimer?.cancel();
@@ -151,6 +202,33 @@ final class CameraRig implements FrameSource {
     }
   }
 
+  PitchView? _pitchView(CameraImage image) {
+    final values = _sensor;
+    if (values == null || _clock.elapsedMilliseconds - _sensorMs > 500) return null;
+    final x = values[3], y = values[4];
+    final orientation = controller.value.deviceOrientation;
+    final (up, across) = switch (orientation) {
+      DeviceOrientation.portraitUp => (y, x),
+      DeviceOrientation.portraitDown => (-y, -x),
+      DeviceOrientation.landscapeLeft => (x, -y),
+      DeviceOrientation.landscapeRight => (-x, y),
+    };
+    return PitchView.fromSensor(
+      sensorMs: _sensorMs,
+      cameraId: _description.name,
+      focalMm: values[0],
+      sensorWidthMm: values[1],
+      sensorHeightMm: values[2],
+      rawWidth: image.width,
+      rawHeight: image.height,
+      rotation: uprightRotation(_description, orientation),
+      zoom: _zoom,
+      up: up,
+      across: across,
+      z: values[5],
+    );
+  }
+
   RawCameraFrame? _convert(CameraImage image) {
     if (image.format.group != ImageFormatGroup.nv21 || image.planes.length != 1) {
       return null;
@@ -163,6 +241,7 @@ final class CameraRig implements FrameSource {
       rowStride: plane.bytesPerRow,
       rotationDegrees: uprightRotation(_description, controller.value.deviceOrientation),
       timestampMs: _clock.elapsedMilliseconds,
+      pitchView: _pitchView(image),
     );
   }
 
@@ -206,6 +285,11 @@ final class CameraRig implements FrameSource {
       return;
     }
     _disposed = true;
+    try {
+      await _pitchSubscription?.cancel();
+    } on Object {
+      // Release the camera even if the optional sensor channel has closed.
+    }
     _lockTimer?.cancel();
     _lockTimer = null;
     if (_streaming) {

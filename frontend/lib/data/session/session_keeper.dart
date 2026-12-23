@@ -14,6 +14,10 @@ final class SessionKeeper {
 
   StoredSession? _current;
   bool _loaded = false;
+  int _generation = 0;
+
+  /// Changes on sign-in or sign-out, but stays stable across token and profile updates.
+  int get generation => _generation;
 
   /// Emits when the server refused the refresh token and the user has to sign in again.
   Stream<void> get expired => _expired.stream;
@@ -29,7 +33,12 @@ final class SessionKeeper {
     return _current;
   }
 
-  Future<void> save(StoredSession session) async {
+  Future<void> save(StoredSession session) {
+    _generation++;
+    return _persist(session);
+  }
+
+  Future<void> _persist(StoredSession session) async {
     _current = session;
     _loaded = true;
     await _storage.write(session);
@@ -40,19 +49,20 @@ final class SessionKeeper {
     if (existing == null) {
       return;
     }
-    await save(existing.copyWith(tokens: tokens));
+    await _persist(existing.copyWith(tokens: tokens));
   }
 
   Future<void> updateUser(UserProfile user) async {
     final StoredSession? existing = _current;
-    if (existing == null) {
+    if (existing == null || existing.user.id != user.id) {
       return;
     }
-    await save(existing.copyWith(user: user));
+    await _persist(existing.copyWith(user: user));
   }
 
   /// Forgets the session (sign-out).
   Future<void> clear() async {
+    _generation++;
     _current = null;
     _loaded = true;
     await _storage.clear();

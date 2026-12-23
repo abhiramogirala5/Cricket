@@ -43,15 +43,16 @@ final class ReplayLookup {
 /// A server that cannot be reached simply means "no replay": the question is never an error.
 final replayLookupProvider =
     FutureProvider.autoDispose.family<ReplayLookup, String>((ref, String deliveryId) async {
-  ref.watch(dataChangesProvider);
+  // Attachment and download invalidate just this delivery. Unrelated score or
+  // roster edits must not repeat a network lookup on an open review.
   final ReplayStore? store = ref.watch(replayStoreProvider);
+  final ReplayApi? api = ref.watch(replayApiProvider);
   if (store != null) {
     final ReplayRecord? record = await store.forDelivery(deliveryId);
     if (record != null && await store.hasFile(record.id)) {
       return ReplayLookup(ReplayAvailability.onThisPhone, replayId: record.id);
     }
   }
-  final ReplayApi? api = ref.watch(replayApiProvider);
   if (api == null || store == null) {
     return ReplayLookup.none;
   }
@@ -78,7 +79,12 @@ Future<String> downloadReplay({
   final Uint8List bytes = await api.download(remoteId);
   // Refuse a file that cannot be played before keeping it.
   ReplayReader.parse(bytes);
-  await store.save(id: remoteId, matchId: matchId, bytes: bytes, deliveryId: deliveryId);
-  await store.markUploaded(remoteId, remoteId);
+  await store.save(
+    id: remoteId,
+    matchId: matchId,
+    bytes: bytes,
+    deliveryId: deliveryId,
+    alreadyUploaded: true,
+  );
   return remoteId;
 }

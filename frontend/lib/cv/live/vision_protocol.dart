@@ -20,6 +20,9 @@ abstract final class VisionProtocol {
   /// App -> worker: `[tracking, enabled]`.
   static const String tracking = 'tracking';
 
+  /// Request recent real frames for review without an automatic track.
+  static const String recent = 'recent';
+
   /// Worker -> app: `[ready, commandPort]`.
   static const String ready = 'ready';
 
@@ -55,7 +58,12 @@ abstract final class VisionProtocol {
   ///
   /// Layout: `[report, time, stateIndex, fps, noise, threshold, foreground, width, height,
   /// candidates (x, y, diameter, confidence per row), trail (time, x, y, diameter, confidence per row)]`.
-  static List<Object?> encodeReport(LiveFrameReport report, {required int width, required int height}) {
+  static List<Object?> encodeReport(
+    LiveFrameReport report, {
+    int? sourceMs,
+    required int width,
+    required int height,
+  }) {
     final Float64List candidates = Float64List(report.candidates.length * 4);
     for (int i = 0; i < report.candidates.length; i++) {
       final BallObservation o = report.candidates[i];
@@ -76,6 +84,7 @@ abstract final class VisionProtocol {
       height,
       candidates,
       _packObservations(report.trail),
+      if (sourceMs != null) sourceMs,
     ];
   }
 
@@ -121,6 +130,7 @@ abstract final class VisionProtocol {
       );
     }
     return DecodedReport(
+      sourceMs: message.length > 11 && message[11] is int ? message[11] as int : null,
       report: LiveFrameReport(
         timestampMs: time,
         state: LiveWatchState.values[stateIndex],
@@ -254,7 +264,13 @@ abstract final class VisionProtocol {
 
 /// A [LiveFrameReport] that arrived from the worker, with the size of the picture it describes.
 final class DecodedReport {
-  const DecodedReport({required this.report, required this.width, required this.height});
+  const DecodedReport({
+    required this.report,
+    required this.width,
+    required this.height,
+    this.sourceMs,
+  });
+  final int? sourceMs;
 
   final LiveFrameReport report;
   final int width;

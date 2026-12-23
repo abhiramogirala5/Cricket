@@ -37,26 +37,27 @@ class OverStrip extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: <Widget>[
-            Text(
-              showingCompletedOver ? 'Last over' : 'This over',
-              style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            if (labels.isNotEmpty && onBallTap != null)
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: AppSpacing.sm,
+            children: <Widget>[
               Text(
-                'Tap ball to review',
-                style: text.labelSmall?.copyWith(color: AppColors.inkMuted),
+                showingCompletedOver ? 'Last over' : 'This over',
+                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
               ),
-          ],
+              if (labels.isNotEmpty && onBallTap != null)
+                Text(
+                  'Tap ball to review',
+                  style: text.labelSmall?.copyWith(color: AppColors.inkMuted),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: AppSpacing.sm),
         if (labels.isEmpty)
-          Text(
-            'No balls yet.',
-            style: text.bodyMedium?.copyWith(color: AppColors.inkMuted),
-          )
+          Text('No balls yet.', style: text.bodyMedium?.copyWith(color: AppColors.inkMuted))
         else
           Wrap(
             spacing: AppSpacing.sm,
@@ -76,11 +77,7 @@ class OverStrip extends StatelessWidget {
 }
 
 class _BallChip extends StatelessWidget {
-  const _BallChip({
-    required this.label,
-    this.index,
-    this.onTap,
-  });
+  const _BallChip({required this.label, this.index, this.onTap});
 
   final String label;
   final int? index;
@@ -101,21 +98,14 @@ class _BallChip extends StatelessWidget {
           alignment: Alignment.center,
           child: Text(
             label,
-            style: TextStyle(
-              color: colors.foreground,
-              fontWeight: FontWeight.w800,
-              fontSize: 15,
-            ),
+            style: TextStyle(color: colors.foreground, fontWeight: FontWeight.w800, fontSize: 15),
           ),
         ),
       ),
     );
 
     if (onTap != null) {
-      return Tooltip(
-        message: 'Review ball ${index != null ? index! + 1 : ""}',
-        child: chip,
-      );
+      return Tooltip(message: 'Review ball ${index != null ? index! + 1 : ""}', child: chip);
     }
     return chip;
   }

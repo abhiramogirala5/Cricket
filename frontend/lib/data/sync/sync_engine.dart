@@ -65,8 +65,7 @@ class _Step {
 ///   the user (see the sync-issues screen).
 /// * Network errors, `5xx` and `429` keep every event queued and are retried with exponential
 ///   backoff ([syncBackoff]).
-/// * A `4xx` that rejects a whole batch is investigated by sending its events one by one, so one
-///   bad event cannot block the others.
+/// * Validation and size errors split batches in order. Other request failures leave events queued.
 /// * Runs are triggered by changes to the local data, by the network coming back, by a timer and
 ///   by the user ("Sync now").
 final class SyncEngine {
@@ -121,6 +120,9 @@ final class SyncEngine {
   /// Emits on every change of [state].
   Stream<SyncState> get states => _states.stream;
 
+  /// A profile, restore or replay request may discover expiry before a push does.
+  void requireSignIn() => _publish(_state.copyWith(needsSignIn: true));
+
   /// Starts the automatic triggers and does a first run.
   Future<void> start() async {
     if (_started || _disposed) {
@@ -132,6 +134,7 @@ final class SyncEngine {
       _publish(_state.copyWith(lastSyncedAt: lastSynced));
     }
     await refreshCounts();
+    if (_disposed) return;
     _changeSubscription = _store.changes.listen((_) => _scheduleRun());
     _connectivitySubscription = _connectivity.onlineChanges.listen((bool online) {
       if (online) {
@@ -217,7 +220,12 @@ final class SyncEngine {
       List<OutboxEvent> batch = await _store.outboxBatch(batchSize);
       if (batch.isEmpty) {
         // Nothing to send: stay quiet (no "syncing" flicker every minute).
-        await refreshCounts();
+        await _refreshAndPublish(
+          isSyncing: false,
+          isOffline: false,
+          needsSignIn: force ? false : null,
+          clearError: true,
+        );
         return const SyncRunSummary(outcome: SyncRunOutcome.completed);
       }
       _publish(_state.copyWith(isSyncing: true, isOffline: false));
@@ -266,7 +274,7 @@ final class SyncEngine {
     }
     await _refreshAndPublish(
       isSyncing: false,
-      needsSignIn: outcome == SyncRunOutcome.needsSignIn,
+      needsSignIn: outcome == SyncRunOutcome.needsSignIn ? true : (force ? false : null),
       clearError: ok,
       lastSyncedAt: syncedAt,
     );
@@ -283,17 +291,14 @@ final class SyncEngine {
       _recordFailure(error.userMessage, null);
       return const _Step(stop: SyncRunOutcome.failedNetwork);
     } on ApiException catch (error) {
-      if (error.isServerError || error.isRateLimited) {
+      // Only a payload problem can be isolated by splitting. An unavailable route,
+      // rate limit or malformed success response says nothing about individual events.
+      if (error.isRateLimited || !const <int>{400, 413, 422}.contains(error.statusCode)) {
         _recordFailure(error.userMessage, error.retryAfter);
         return const _Step(stop: SyncRunOutcome.failedServer);
       }
-      if (error.statusCode == 401 || error.statusCode == 403) {
-        // The account itself is the problem (for example disabled); the events are fine.
-        _recordFailure(error.userMessage, null);
-        return const _Step(stop: SyncRunOutcome.failedServer);
-      }
       if (batch.length > 1) {
-        return _sendOneByOne(batch);
+        return _splitBatch(batch);
       }
       // A single event the server refuses as a whole (for example too large): park it.
       final OutboxEvent event = batch.first;
@@ -304,14 +309,16 @@ final class SyncEngine {
     }
   }
 
-  Future<_Step> _sendOneByOne(List<OutboxEvent> batch) async {
+  Future<_Step> _splitBatch(List<OutboxEvent> batch) async {
     int accepted = 0;
     int rejected = 0;
-    for (final OutboxEvent event in batch) {
-      final _Step step = await _sendBatch(<OutboxEvent>[event]);
+    final int size = batch.length <= 3 ? 1 : (batch.length + 1) ~/ 2;
+    for (int i = 0; i < batch.length && !_disposed; i += size) {
+      final _Step step = await _sendBatch(batch.sublist(i, math.min(i + size, batch.length)));
       accepted += step.accepted;
       rejected += step.rejected;
-      if (step.stop != null) {
+      // Re-read the queue after a rejection so dependent events stay behind it.
+      if (step.stop != null || step.rejected > 0) {
         return _Step(accepted: accepted, rejected: rejected, stop: step.stop);
       }
     }

@@ -46,7 +46,7 @@ final dataChangesProvider = StreamProvider.autoDispose<int>((ref) {
   final ActiveSession? active = ref.watch(activeSessionProvider);
   final StreamController<int> controller = StreamController<int>();
   int tick = 0;
-  controller.add(tick);
+  // Readers already fetch once on subscription. Emit only real changes.
   if (active == null) {
     ref.onDispose(controller.close);
     return controller.stream;

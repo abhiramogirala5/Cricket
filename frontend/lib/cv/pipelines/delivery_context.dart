@@ -39,6 +39,7 @@ final class DeliveryContext extends Equatable {
     this.wicket,
     this.readiness = ScanReadiness.ready,
     this.cameraToBatterM,
+    this.distanceEstimated = false,
     this.assumedFlightDistanceM,
   });
 
@@ -67,9 +68,10 @@ final class DeliveryContext extends Equatable {
   /// How well the scan went.
   final ScanReadiness readiness;
 
-  /// How far the phone is from the batter, in metres, as the umpire entered it. The ball speed is
+  /// How far the phone is from the batter, in metres. The ball speed is
   /// worked out from it; without it no speed is shown.
   final double? cameraToBatterM;
+  final bool distanceEstimated;
 
   /// A distance the ball is simply assumed to fly between release and the batter. Only the
   /// simulator sets this (its pitch is invented too); the live camera never does, because nothing
@@ -78,17 +80,18 @@ final class DeliveryContext extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        policy,
-        rules,
-        batsmanHeightM,
-        hasDeclaredHeight,
-        battingHand,
-        bouncersBowledThisOver,
-        wicket,
-        readiness,
-        cameraToBatterM,
-        assumedFlightDistanceM,
-      ];
+    policy,
+    rules,
+    batsmanHeightM,
+    hasDeclaredHeight,
+    battingHand,
+    bouncersBowledThisOver,
+    wicket,
+    readiness,
+    cameraToBatterM,
+    distanceEstimated,
+    assumedFlightDistanceM,
+  ];
 }
 
 /// Lets the screen stop a running analysis (for example when the umpire leaves the page).

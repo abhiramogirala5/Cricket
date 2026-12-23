@@ -5,6 +5,7 @@ import 'package:gully_umpire/cv/device/device_policy.dart';
 import 'package:gully_umpire/cv/live/ball_kind.dart';
 import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/cv/live/live_tracker.dart';
+import 'package:gully_umpire/cv/live/pitch_calibration.dart';
 import 'package:gully_umpire/cv/live/replay_codec.dart';
 import 'package:gully_umpire/cv/live/replay_meta.dart';
 import 'package:gully_umpire/cv/live/vision_protocol.dart';
@@ -14,6 +15,7 @@ import 'package:gully_umpire/cv/pipelines/pose_sample.dart';
 import 'package:gully_umpire/cv/rules/umpiring_rules.dart';
 import 'package:gully_umpire/cv/vision/luma_frame.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision.dart';
+import 'package:gully_umpire/domain/decisions/wicket_family.dart';
 
 import '../../support/flight_fixtures.dart';
 
@@ -112,6 +114,90 @@ void main() {
   });
 
   group('analyseLiveDelivery', () {
+    test('speed uses phone range, marks estimates and respects measured overrides', () async {
+      const view = PitchView(
+        cameraId: '0',
+        focal: 1,
+        aspect: 0.5625,
+        tilt: 0,
+        roll: 0,
+        heightPx: 1280,
+      );
+      final estimated = inputs().copyWith(pitchCalibration: const PitchCalibration(12, 10, view));
+      expect(estimated.toContext().cameraToBatterM, 12);
+      expect(estimated.toContext().distanceEstimated, isTrue);
+      expect(estimated.copyWith(withoutDistance: true).toContext().cameraToBatterM, isNull);
+      expect(estimated.copyWith(hasDeclaredHeight: false).toContext().cameraToBatterM, isNull);
+      final measured = estimated.copyWith(cameraToBatterM: 11).toContext();
+      expect(measured.cameraToBatterM, 11);
+      expect(measured.distanceEstimated, isFalse);
+      final result = await analyseLiveDelivery(
+        decoded: captureOf(flight()),
+        poses: standingBatter(),
+        inputs: estimated,
+        nowMs: 1100,
+      );
+      expect(result.analysis.speed, isNotNull);
+      expect(result.analysis.notes.join(' '), contains('estimated phone distance'));
+      final replay = ReplayMeta.fromJson(result.meta.toJson());
+      expect(replay.notes.first, contains('Estimated pitch 10.0 m · phone to batter 12.0 m'));
+    });
+    test('improvised wickets need a separate scale, even with a distance', () async {
+      for (final family in WicketFamily.values.where((f) => f != WicketFamily.traditionalStumps)) {
+        final setup = inputs(cameraToBatterM: 12).copyWith(wicketFamily: family);
+        final unknown = await analyseLiveDelivery(
+          decoded: captureOf(flight()),
+          poses: standingBatter(),
+          inputs: setup.copyWith(hasDeclaredHeight: false),
+          nowMs: 1100,
+        );
+        expect(unknown.analysis.speed, isNull);
+        expect(unknown.analysis.batsmanHeightM, isNull);
+        expect(unknown.analysis.decisions, isNotEmpty);
+        expect(unknown.analysis.decisions.every((d) => d.isInconclusive), isTrue);
+        final known = await analyseLiveDelivery(
+          decoded: captureOf(flight()),
+          poses: standingBatter(),
+          inputs: setup,
+          nowMs: 1100,
+        );
+        expect(known.analysis.speed, isNotNull);
+        expect(known.analysis.decisions.any((d) => d.isAutoCall), isFalse);
+        expect(known.analysis.decisions.first.evidence['stance_from_wicket_m'], closeTo(0, 1e-6));
+      }
+    });
+
+    test('rejects a foreground person away from the marked wicket', () async {
+      final result = await analyseLiveDelivery(
+        decoded: captureOf(flight()),
+        poses: [
+          for (final sample in standingBatter())
+            PoseSample(
+              timestampMs: sample.timestampMs,
+              centerX: .03,
+              groundY: .95,
+              topY: .75,
+              confidence: .95,
+            ),
+        ],
+        inputs: inputs(cameraToBatterM: 12),
+        nowMs: 1100,
+      );
+      expect(result.analysis.decisions.every((d) => d.isInconclusive), isTrue);
+      expect(result.analysis.notes.single, contains('blue guide'));
+    });
+
+    test('poses from the previous delivery cannot set a height', () async {
+      final result = await analyseLiveDelivery(
+        decoded: captureOf(flight()),
+        poses: standingBatter(startMs: -1800),
+        inputs: inputs(cameraToBatterM: 12),
+        nowMs: 1100,
+      );
+      expect(result.analysis.decisions.every((d) => d.isInconclusive), isTrue);
+      expect(result.analysis.speed, isNull);
+    });
+
     test('interprets a delivery, labels it as live and keeps the numbers for the replay', () async {
       final List<BallObservation> observations = flight();
 
@@ -238,7 +324,10 @@ void main() {
       );
 
       expect(result.analysis.decisions, isEmpty);
-      expect(result.analysis.notes, contains('Umpire assistance is not available for this delivery.'));
+      expect(
+        result.analysis.notes,
+        contains('Umpire assistance is not available for this delivery.'),
+      );
       expect(result.meta.verdicts, isEmpty);
       expect(result.meta.wicket, isNull);
       // The ball path and the replay are still there to look at.
@@ -261,7 +350,9 @@ void main() {
       final LiveDeliveryResult result = await analyseLiveDelivery(
         decoded: captureOf(flight()),
         poses: standingBatter(),
-        inputs: inputs(rules: const UmpiringRuleConfig(wideEnabled: false, wicketHitEnabled: false)),
+        inputs: inputs(
+          rules: const UmpiringRuleConfig(wideEnabled: false, wicketHitEnabled: false),
+        ),
         nowMs: 0,
       );
 

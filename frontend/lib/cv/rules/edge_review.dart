@@ -5,6 +5,7 @@ import 'package:gully_umpire/cv/contracts/audio_impulse.dart';
 import 'package:gully_umpire/cv/geometry/line.dart';
 import 'package:gully_umpire/cv/geometry/point2d.dart';
 import 'package:gully_umpire/cv/geometry/polygon.dart';
+import 'package:gully_umpire/cv/pipelines/ball_observation.dart';
 import 'package:gully_umpire/cv/tracking/ball_track_point.dart';
 import 'package:gully_umpire/cv/util/math_utils.dart';
 
@@ -38,14 +39,14 @@ final class EdgeAssessment extends Equatable {
 
   /// Not enough reliable data.
   const EdgeAssessment.inconclusive(this.reason)
-      : result = EdgeResult.inconclusive,
-        confidence = 0,
-        visualScore = 0,
-        audioScore = 0,
-        audioAvailable = false,
-        suspectedContactTimestampMs = null,
-        directionChangeDegrees = 0,
-        deviation = 0;
+    : result = EdgeResult.inconclusive,
+      confidence = 0,
+      visualScore = 0,
+      audioScore = 0,
+      audioAvailable = false,
+      suspectedContactTimestampMs = null,
+      directionChangeDegrees = 0,
+      deviation = 0;
 
   final EdgeResult result;
 
@@ -72,16 +73,16 @@ final class EdgeAssessment extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        result,
-        confidence,
-        visualScore,
-        audioScore,
-        audioAvailable,
-        suspectedContactTimestampMs,
-        directionChangeDegrees,
-        deviation,
-        reason,
-      ];
+    result,
+    confidence,
+    visualScore,
+    audioScore,
+    audioAvailable,
+    suspectedContactTimestampMs,
+    directionChangeDegrees,
+    deviation,
+    reason,
+  ];
 }
 
 /// Window sizes of spec §11 "Edge structures": 6-12 points before contact, 3-8 after.
@@ -110,6 +111,7 @@ EdgeAssessment assessEdge({
   required int contactTimestampMs,
   required double trackingConfidence,
   Polygon? batZone,
+  double aspectRatio = 1,
   List<AudioImpulse>? impulses,
 }) {
   if (before.length < edgeMinBefore || after.length < edgeMinAfter) {
@@ -119,17 +121,17 @@ EdgeAssessment assessEdge({
     return const EdgeAssessment.inconclusive('The ball track is not reliable enough.');
   }
 
-  final List<BallTrackPoint> pre =
-      before.sublist(math.max(0, before.length - edgeMaxBefore));
+  final List<BallTrackPoint> pre = before.sublist(math.max(0, before.length - edgeMaxBefore));
   final List<BallTrackPoint> post = after.sublist(0, math.min(after.length, edgeMaxAfter));
 
+  Point2D scaled(BallTrackPoint p) => Point2D(p.x * aspectRatio, p.y);
   final LineFit2D? preFit = fitLineOverTime(
     pre.map<int>((BallTrackPoint p) => p.timestampMs).toList(),
-    pre.map<Point2D>((BallTrackPoint p) => p.position).toList(),
+    pre.map<Point2D>(scaled).toList(),
   );
   final LineFit2D? postFit = fitLineOverTime(
     post.map<int>((BallTrackPoint p) => p.timestampMs).toList(),
-    post.map<Point2D>((BallTrackPoint p) => p.position).toList(),
+    post.map<Point2D>(scaled).toList(),
   );
   if (preFit == null || postFit == null) {
     return const EdgeAssessment.inconclusive('The ball path could not be fitted.');
@@ -138,7 +140,7 @@ EdgeAssessment assessEdge({
   // 1. Where the ball ended up compared with where the earlier path predicted it.
   double deviationSum = 0;
   for (final BallTrackPoint point in post) {
-    deviationSum += point.position.distanceTo(preFit.positionAt(point.timestampMs));
+    deviationSum += scaled(point).distanceTo(preFit.positionAt(point.timestampMs));
   }
   final double deviation = deviationSum / post.length;
   final double deviationScore = scoreRising(deviation, low: 0.01, high: 0.05);
@@ -171,7 +173,8 @@ EdgeAssessment assessEdge({
       if ((impulse.timestampMs - contactTimestampMs).abs() > edgeAudioWindowMs) {
         continue;
       }
-      final double score = clamp01(impulse.impulseConfidence) *
+      final double score =
+          clamp01(impulse.impulseConfidence) *
           scoreRising(impulse.spectralCentroid, low: 1500, high: 3500) *
           scoreRising(impulse.peakAmplitude, low: 0.1, high: 0.4);
       audio = math.max(audio, score);
@@ -217,4 +220,80 @@ double _angleBetweenDegrees(Point2D a, Point2D b) {
   }
   final double cosine = clampDouble(a.dot(b) / (la * lb), -1, 1);
   return radToDeg(math.acos(cosine));
+}
+
+/// Looks for a sustained lateral departure from the incoming path. This can
+/// prompt a replay but cannot establish bat contact or a pad impact.
+int? faintDeflection({
+  required List<BallObservation> observations,
+  required double arrivalMs,
+  required int? bounceMs,
+  required double aspectRatio,
+  required double planeDiameter,
+  required double trackingConfidence,
+  required bool Function(BallObservation) nearBatter,
+  int? frameHeight,
+}) {
+  if (trackingConfidence < 0.65 || !(planeDiameter > 0)) return null;
+  final path = observations.where((p) => bounceMs == null || p.timestampMs > bounceMs).toList();
+  double strongest = 0;
+  int? candidate;
+  Point2D scaled(BallObservation p) => Point2D(p.x * aspectRatio, p.y);
+  for (int i = edgeMinBefore; i + 2 < path.length; i++) {
+    final pivot = path[i];
+    final t = pivot.timestampMs;
+    if ((t - arrivalMs).abs() > 80 || !nearBatter(pivot)) {
+      continue;
+    }
+    final local = path.sublist(i - edgeMinBefore, i + 3);
+    if (local.any(
+      (p) =>
+          p.confidence < 0.5 ||
+          p.diameter < 0.5 * planeDiameter ||
+          p.diameter > 1.8 * planeDiameter,
+    )) {
+      continue;
+    }
+    bool gap = false;
+    for (int j = 1; j < local.length; j++) {
+      final dt = local[j].timestampMs - local[j - 1].timestampMs;
+      if (dt <= 0 || dt > 70) gap = true;
+    }
+    if (gap) {
+      continue;
+    }
+
+    final incoming = local.take(edgeMinBefore).toList();
+    final fit = fitLineOverTime(
+      incoming.map((p) => p.timestampMs).toList(),
+      incoming.map(scaled).toList(),
+    );
+    if (fit == null ||
+        fit.velocity.length * (t - incoming.first.timestampMs) / 1000 < planeDiameter) {
+      continue;
+    }
+    final direction = fit.velocity.normalized();
+    double lateral(BallObservation p) => direction.cross(scaled(p) - fit.positionAt(p.timestampMs));
+    final limit = math.max(
+      math.max(planeDiameter * 0.12, fit.residual * 3),
+      frameHeight == null || frameHeight <= 0 ? 0.0 : 1.5 / frameHeight,
+    );
+    if (lateral(pivot).abs() > limit) {
+      continue;
+    }
+    final first = lateral(path[i + 1]);
+    final second = lateral(path[i + 2]);
+    if (first * second <= 0 ||
+        first.abs() < limit ||
+        second.abs() < first.abs() * 1.25 ||
+        second.abs() > planeDiameter * 2) {
+      continue;
+    }
+    final strength = first.abs() / limit;
+    if (strength > strongest) {
+      strongest = strength;
+      candidate = t;
+    }
+  }
+  return candidate;
 }

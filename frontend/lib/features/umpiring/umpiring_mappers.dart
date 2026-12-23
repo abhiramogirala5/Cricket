@@ -46,8 +46,8 @@ double batsmanHeightMetres({MatchPlayer? matchPlayer, Player? player}) {
 
 /// The wicket as the pipeline wants it, from the stored detection. `null` when there is none or
 /// its outline is unusable.
-WicketTarget? wicketTargetFrom(WicketDetection? detection) {
-  if (detection == null || !detection.isActive) {
+WicketTarget? wicketTargetFrom(WicketDetection? detection, {bool includeHistorical = false}) {
+  if (detection == null || (!includeHistorical && !detection.isActive)) {
     return null;
   }
   try {
@@ -165,6 +165,46 @@ DecisionInput _inputFor(DeliveryDecision decision, String? finalResult) {
   );
 }
 
+/// An umpire can flag a bouncer even when the camera missed the delivery.
+/// Keep it separate from whether the scorer awarded a no-ball.
+List<DecisionInput> withBouncerChoice(
+  List<DecisionInput> inputs,
+  DeliveryDraft draft,
+  bool? choice,
+) {
+  if (choice == null) return inputs;
+  const type = DeliveryDecisionType.noBallHeight;
+  final DecisionInput? height = inputs.where((d) => d.type == type).firstOrNull;
+  if (height == null && !choice) return inputs;
+  return <DecisionInput>[
+    ...inputs.where((d) => d.type != type),
+    DecisionInput(
+      type: type,
+      status: height?.status ?? DecisionStatus.manualOverride,
+      source: height?.source ?? DecisionSource.manual,
+      automatedResult: height?.automatedResult,
+      finalResult: finalResultFor(type, draft),
+      confidence: height?.confidence,
+      evidence: <String, Object?>{...?height?.evidence, 'umpire_bouncer': choice},
+    ),
+  ];
+}
+
+bool countsAsBouncer(DecisionRecord record) {
+  if (record.decisionType != DeliveryDecisionType.noBallHeight) return false;
+  final ev = record.evidence;
+  final manual = ev?['umpire_bouncer'];
+  if (manual is bool) return manual;
+  if (record.decisionStatus == DecisionStatus.inconclusive ||
+      record.decisionStatus == DecisionStatus.manualOverride ||
+      ev?['bounced'] != true) {
+    return false;
+  }
+  final ball = ev?['ball_height_m'];
+  final shoulder = ev?['shoulder_m'];
+  return ball is num && shoulder is num && ball > shoulder;
+}
+
 /// The ball path to store, or `null` when nothing was tracked.
 TrajectoryInput? trajectoryInputFor(DeliveryAnalysis analysis) {
   if (analysis.trajectory.isEmpty) {
@@ -197,7 +237,9 @@ DeliveryDraft draftWithAnalysis(
   final double? kmph = analysis.speed?.kmph;
   return draft.withMeasurements(
     wicketDetectionId: wicket?.id,
-    speedKmph: kmph == null || !kmph.isFinite ? null : (kmph < 0 ? 0.0 : (kmph > 250 ? 250.0 : kmph)),
+    speedKmph: kmph == null || !kmph.isFinite
+        ? null
+        : (kmph < 0 ? 0.0 : (kmph > 250 ? 250.0 : kmph)),
     speedConfidence: analysis.speed == null ? null : unit(analysis.speed!.confidence),
     ballTrackingConfidence: unit(analysis.trackingConfidence),
     poseTrackingConfidence: unit(analysis.poseConfidence),

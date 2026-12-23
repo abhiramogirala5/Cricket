@@ -4,7 +4,11 @@ import 'package:gully_umpire/domain/decisions/decision_status.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision_type.dart';
 
-DeliveryDecision decision(DeliveryDecisionType type, DecisionStatus status, {double confidence = 0.9}) {
+DeliveryDecision decision(
+  DeliveryDecisionType type,
+  DecisionStatus status, {
+  double confidence = 0.9,
+}) {
   return DeliveryDecision(
     type: type,
     automatedResult: 'RESULT',
@@ -110,7 +114,10 @@ void main() {
       for (final DeliveryDecisionType type in calls) {
         final DeliveryDecision auto = decision(type, DecisionStatus.autoCall);
         expect(mid.apply(auto), auto);
-        expect(mid.apply(decision(type, DecisionStatus.reviewRecommended, confidence: 0.75)), isNull);
+        expect(
+          mid.apply(decision(type, DecisionStatus.reviewRecommended, confidence: 0.75)),
+          isNull,
+        );
         expect(mid.apply(decision(type, DecisionStatus.inconclusive, confidence: 0.3)), isNull);
       }
     });
@@ -132,7 +139,11 @@ void main() {
         expect(weakened.automatedResult, 'RESULT');
         expect(weakened.confidence, 0.9);
 
-        final DeliveryDecision review = decision(type, DecisionStatus.reviewRecommended, confidence: 0.75);
+        final DeliveryDecision review = decision(
+          type,
+          DecisionStatus.reviewRecommended,
+          confidence: 0.75,
+        );
         expect(low.apply(review), review);
       }
     });
@@ -155,7 +166,11 @@ void main() {
     test('a decision is never strengthened', () {
       for (final DeviceProfile profile in DeviceProfile.values) {
         for (final DeliveryDecisionType type in DeliveryDecisionType.values) {
-          final DeliveryDecision input = decision(type, DecisionStatus.reviewRecommended, confidence: 0.75);
+          final DeliveryDecision input = decision(
+            type,
+            DecisionStatus.reviewRecommended,
+            confidence: 0.75,
+          );
           final DeliveryDecision? output = policy(profile).apply(input);
           if (output != null) {
             expect(output.status, isNot(DecisionStatus.autoCall));
@@ -182,7 +197,7 @@ void main() {
         expect(live.ballIntervalMs, 33);
         expect(live.modelFrameWidth, 640);
         expect(live.minTrackPointsForReview, 6);
-        expect(live.wideNoBall, WideNoBallMode.enabled);
+        expect(live.wideNoBall, WideNoBallMode.reviewOnly);
         expect(live.reviewAssist, ReviewAssistMode.review);
         expect(live.replay, ReplayMode.enabled);
         // A speed is allowed, but only the interpreter can give one, and only with an entered distance.
@@ -208,14 +223,24 @@ void main() {
       expect(live.apply(decision(DeliveryDecisionType.wide, DecisionStatus.autoCall)), isNull);
     });
 
-    test('lets every kind of suggestion through unchanged', () {
+    test('requires review even for high confidence line and height calls', () {
       final DevicePolicy live = DevicePolicy.live(DeviceProfile.low);
 
       for (final DeliveryDecisionType type in DeliveryDecisionType.values) {
         final DeliveryDecision auto = decision(type, DecisionStatus.autoCall);
-        final DeliveryDecision review = decision(type, DecisionStatus.reviewRecommended, confidence: 0.7);
+        final DeliveryDecision review = decision(
+          type,
+          DecisionStatus.reviewRecommended,
+          confidence: 0.7,
+        );
 
-        expect(live.apply(auto), auto, reason: '$type');
+        expect(
+          live.apply(auto),
+          type.allowsAutoCall || type == DeliveryDecisionType.noBallFrontFoot
+              ? auto.copyWith(status: DecisionStatus.reviewRecommended)
+              : auto,
+          reason: '$type',
+        );
         expect(live.apply(review), review, reason: '$type');
       }
     });

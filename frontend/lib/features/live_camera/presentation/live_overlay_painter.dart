@@ -15,7 +15,12 @@ class LiveOverlayPainter extends CustomPainter {
   const LiveOverlayPainter({
     this.candidates = const <BallObservation>[],
     this.trail = const <BallObservation>[],
+    this.modelTrail = const [],
     this.wicket,
+    this.stance,
+    this.heightNorm,
+    this.waistRatio = 0.55,
+    this.shoulderRatio = 0.82,
     this.corners,
     this.activeCorner,
   });
@@ -25,9 +30,14 @@ class LiveOverlayPainter extends CustomPainter {
 
   /// The path of the ball being followed (a red line and a filled mark at its latest point).
   final List<BallObservation> trail;
+  final List<BallObservation> modelTrail;
 
   /// The marked wicket, drawn as an amber outline.
   final Polygon? wicket;
+  final Point2D? stance;
+  final double? heightNorm;
+  final double waistRatio;
+  final double shoulderRatio;
 
   /// The four draggable corners while the stumps are being marked (drawn as handles).
   final List<Point2D>? corners;
@@ -38,8 +48,33 @@ class LiveOverlayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     _paintWicket(canvas, size);
+    final Point2D? feet = stance;
+    final double? height = heightNorm;
+    if (feet != null && height != null && height.isFinite && height > 0) {
+      final Offset base = _at(feet, size);
+      final double h = size.height * height;
+      final Paint guide = Paint()
+        ..color = const Color(0xFF67E8F9)
+        ..strokeWidth = 2;
+      canvas.drawLine(base, base.translate(0, -h), guide);
+      for (final ratio in <double>[0, waistRatio, shoulderRatio, 1]) {
+        final Offset at = base.translate(0, -h * ratio);
+        canvas.drawLine(at.translate(-9, 0), at.translate(9, 0), guide);
+      }
+    }
     _paintCandidates(canvas, size);
     _paintTrail(canvas, size);
+    final dots = Paint()
+      ..color = const Color(0xFFFFD451)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final point in modelTrail) {
+      canvas.drawCircle(
+        Offset(point.x * size.width, point.y * size.height),
+        point == modelTrail.last ? 7 : 3,
+        dots,
+      );
+    }
     _paintHandles(canvas, size);
   }
 
@@ -61,56 +96,8 @@ class LiveOverlayPainter extends CustomPainter {
     final Rect bounds = path.getBounds();
     final Offset center = bounds.center;
 
-    // 1. Thermal / Heatmap Aura Glow: Soft radiant dispersion around the wicket target
-    final double auraRadius = math.max(bounds.width, bounds.height) * 1.1;
-    if (auraRadius > 0) {
-      final Paint auraPaint = Paint()
-        ..shader = RadialGradient(
-          colors: <Color>[
-            AppColors.pitchGreen.withValues(alpha: 0.32),
-            AppColors.creaseAmber.withValues(alpha: 0.20),
-            AppColors.creaseAmber.withValues(alpha: 0.06),
-            Colors.transparent,
-          ],
-          stops: const <double>[0.0, 0.40, 0.75, 1.0],
-        ).createShader(Rect.fromCircle(center: center, radius: auraRadius));
-      canvas.drawCircle(center, auraRadius, auraPaint);
-    }
+    canvas.drawPath(path, Paint()..color = AppColors.creaseAmber.withValues(alpha: 0.12));
 
-    // 2. Heatmap Core Fill: gradient from top (active) to bottom (ground)
-    final Paint fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[
-          AppColors.pitchGreen.withValues(alpha: 0.25),
-          AppColors.creaseAmber.withValues(alpha: 0.18),
-          AppColors.creaseAmber.withValues(alpha: 0.10),
-        ],
-      ).createShader(bounds);
-    canvas.drawPath(path, fillPaint);
-
-    // 3. Vertical Thermal Intensity Ribs (simulating stump thermal presence)
-    if (vertices.length == 4) {
-      final Offset topL = _at(vertices[0], size);
-      final Offset topR = _at(vertices[1], size);
-      final Offset botR = _at(vertices[2], size);
-      final Offset botL = _at(vertices[3], size);
-      for (final double frac in const <double>[0.25, 0.50, 0.75]) {
-        final Offset t = Offset.lerp(topL, topR, frac)!;
-        final Offset b = Offset.lerp(botL, botR, frac)!;
-        canvas.drawLine(
-          t,
-          b,
-          Paint()
-            ..color = AppColors.pitchGreen.withValues(alpha: 0.35)
-            ..strokeWidth = 2.0
-            ..strokeCap = StrokeCap.round,
-        );
-      }
-    }
-
-    // 4. Perimeter Contour
     canvas.drawPath(
       path,
       Paint()
@@ -147,7 +134,7 @@ class LiveOverlayPainter extends CustomPainter {
 
     // 6. Target Lock Badge ("⌖ WICKET ZONE") above the wicket
     final Offset topCenter = Offset(center.dx, bounds.top - 12);
-    if (topCenter.dy >= 14) {
+    if (stance == null && topCenter.dy >= 14) {
       final TextPainter tp = TextPainter(
         text: const TextSpan(
           text: '⌖ WICKET ZONE',
@@ -191,11 +178,7 @@ class LiveOverlayPainter extends CustomPainter {
       ..strokeWidth = 1.5
       ..color = Colors.white.withValues(alpha: 0.75);
     for (final BallObservation candidate in candidates) {
-      canvas.drawCircle(
-        _at(candidate.position, size),
-        _radiusFor(candidate, size) + 3,
-        ring,
-      );
+      canvas.drawCircle(_at(candidate.position, size), _radiusFor(candidate, size) + 3, ring);
     }
   }
 
@@ -253,7 +236,12 @@ class LiveOverlayPainter extends CustomPainter {
   bool shouldRepaint(LiveOverlayPainter old) {
     return !identical(old.candidates, candidates) ||
         !identical(old.trail, trail) ||
+        !identical(old.modelTrail, modelTrail) ||
         old.wicket != wicket ||
+        old.stance != stance ||
+        old.heightNorm != heightNorm ||
+        old.waistRatio != waistRatio ||
+        old.shoulderRatio != shoulderRatio ||
         !identical(old.corners, corners) ||
         old.activeCorner != activeCorner;
   }

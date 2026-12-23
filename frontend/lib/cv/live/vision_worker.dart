@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:gully_umpire/cv/live/live_tracker.dart';
 import 'package:gully_umpire/cv/live/vision_protocol.dart';
+import 'package:gully_umpire/cv/vision/ball_appearance.dart';
 import 'package:gully_umpire/cv/vision/luma_frame.dart';
 
 /// Settings of the background vision worker.
@@ -15,6 +16,7 @@ final class VisionWorkerConfig {
     this.replayBudgetBytes = 24 * 1024 * 1024,
     this.maxReplayFrames = 150,
     this.maxInFlight = 2,
+    this.useAppearance = true,
   });
 
   /// The frame rate the camera is asked for (the real rate is measured while running).
@@ -31,6 +33,7 @@ final class VisionWorkerConfig {
   /// How many pictures may wait for the worker at once. More are dropped, so the worker never
   /// falls behind and the picture it works on is always the latest one.
   final int maxInFlight;
+  final bool useAppearance;
 }
 
 /// The work of the background worker, without the isolate around it (so it can be tested directly).
@@ -38,17 +41,18 @@ final class VisionWorkerConfig {
 /// It takes the raw messages of [VisionProtocol] and calls [send] with the answers.
 final class VisionWorkerCore {
   VisionWorkerCore({VisionWorkerConfig config = const VisionWorkerConfig()})
-      : _config = config,
-        _tracker = LiveTracker(
-          config: LiveTrackerConfig(
-            replayBudgetBytes: config.replayBudgetBytes,
-            maxReplayFrames: config.maxReplayFrames,
-          ),
-          nominalFps: config.nominalFps.toDouble(),
-        );
+    : _config = config,
+      _tracker = LiveTracker(
+        config: LiveTrackerConfig(
+          replayBudgetBytes: config.replayBudgetBytes,
+          maxReplayFrames: config.maxReplayFrames,
+        ),
+        nominalFps: config.nominalFps.toDouble(),
+      );
 
   final VisionWorkerConfig _config;
   final LiveTracker _tracker;
+  final _appearance = BallAppearance();
 
   /// The converted picture, reused for every frame (nothing keeps a reference to it).
   Uint8List _scratch = Uint8List(0);
@@ -61,6 +65,18 @@ final class VisionWorkerCore {
     switch (message[0]) {
       case VisionProtocol.frame:
         _frame(message, send);
+      case VisionProtocol.recent:
+        final capture = _tracker.recentFrames();
+        if (capture == null) {
+          send(
+            VisionProtocol.encodeError(
+              'Wait for camera frames, then try again.',
+              answersFrame: false,
+            ),
+          );
+        } else {
+          _sendCapture(capture, send);
+        }
       case VisionProtocol.reset:
         _tracker.reset();
       case VisionProtocol.tracking:
@@ -114,14 +130,19 @@ final class VisionWorkerCore {
         out: _scratch,
       );
       final LiveFrameReport report = _tracker.process(
-        LumaFrame(
+        LumaFrame(width: size.width, height: size.height, timestampMs: timestamp, pixels: _scratch),
+        appearance: _config.useAppearance
+            ? (ball) => _appearance.score(ball, source, width, height, rowStride, rotation, size)
+            : null,
+      );
+      send(
+        VisionProtocol.encodeReport(
+          report,
           width: size.width,
           height: size.height,
-          timestampMs: timestamp,
-          pixels: _scratch,
+          sourceMs: timestamp,
         ),
       );
-      send(VisionProtocol.encodeReport(report, width: size.width, height: size.height));
       final LiveDeliveryCapture? capture = report.capture;
       if (capture != null) {
         _sendCapture(capture, send);
@@ -137,14 +158,16 @@ final class VisionWorkerCore {
       replay = _tracker.encodeReplay(capture);
     } on Object catch (error) {
       // The delivery is still worth analysing without its replay.
-      send(VisionProtocol.encodeError('The replay could not be packed: $error', answersFrame: false));
+      send(
+        VisionProtocol.encodeError('The replay could not be packed: $error', answersFrame: false),
+      );
     }
-    send(VisionProtocol.encodeCapture(capture, replay));
+    if (replay != null || capture.isUsable) send(VisionProtocol.encodeCapture(capture, replay));
   }
 }
 
 /// Entry point of the background isolate. [args] is
-/// `[SendPort toApp, nominalFps, analysisLongSide, replayBudgetBytes, maxReplayFrames]`.
+/// `[SendPort toApp, nominalFps, analysisLongSide, replayBudgetBytes, maxReplayFrames, useAppearance]`.
 @pragma('vm:entry-point')
 void visionWorkerMain(List<Object?> args) {
   final SendPort toApp = args[0] as SendPort;
@@ -154,6 +177,7 @@ void visionWorkerMain(List<Object?> args) {
       analysisLongSide: args[2] as int,
       replayBudgetBytes: args[3] as int,
       maxReplayFrames: args[4] as int,
+      useAppearance: args.length <= 5 || args[5] as bool,
     ),
   );
   final ReceivePort commands = ReceivePort();
@@ -221,7 +245,9 @@ final class VisionWorker {
   bool get isRunning => !_disposed && _commands != null;
 
   /// Starts the worker. Throws a [StateError] when it does not report ready within 5 seconds.
-  static Future<VisionWorker> start({VisionWorkerConfig config = const VisionWorkerConfig()}) async {
+  static Future<VisionWorker> start({
+    VisionWorkerConfig config = const VisionWorkerConfig(),
+  }) async {
     final VisionWorker worker = VisionWorker._(config);
     worker._receiveSub = worker._receive.listen(worker._onMessage);
     worker._failureSub = worker._failures.listen(worker._onFailure);
@@ -234,6 +260,7 @@ final class VisionWorker {
           config.analysisLongSide,
           config.replayBudgetBytes,
           config.maxReplayFrames,
+          config.useAppearance,
         ],
         onError: worker._failures.sendPort,
         debugName: 'gully-vision',
@@ -288,6 +315,8 @@ final class VisionWorker {
     );
     return true;
   }
+
+  void requestRecentFrames() => _commands?.send(<Object?>[VisionProtocol.recent]);
 
   /// Makes the worker forget the scene and start learning it again.
   void reset() {
@@ -379,6 +408,8 @@ final class VisionWorker {
     // The isolate died with an uncaught error: `[errorString, stackString]`.
     _inFlight = 0;
     _offerTimes.clear();
-    _errors.add('The ball tracker stopped unexpectedly: ${message is List<Object?> ? message.first : message}');
+    _errors.add(
+      'The ball tracker stopped unexpectedly: ${message is List<Object?> ? message.first : message}',
+    );
   }
 }

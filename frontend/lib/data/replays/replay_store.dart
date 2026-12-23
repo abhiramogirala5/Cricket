@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:gully_umpire/core/errors/app_exception.dart';
+import 'package:gully_umpire/core/utils/app_log.dart';
 import 'package:gully_umpire/core/utils/clock.dart';
 import 'package:gully_umpire/data/local/local_store.dart';
 import 'package:gully_umpire/data/local/local_writer.dart';
@@ -64,6 +66,7 @@ final class ReplayStore {
     required String matchId,
     required Uint8List bytes,
     String? deliveryId,
+    bool alreadyUploaded = false,
   }) async {
     final Directory directory = await _folder();
     final String fileName = '$id.gur';
@@ -74,6 +77,8 @@ final class ReplayStore {
       id: id,
       matchId: matchId,
       deliveryId: deliveryId,
+      uploadState: alreadyUploaded ? ReplayUploadState.uploaded : ReplayUploadState.local,
+      remoteId: alreadyUploaded ? id : null,
       fileName: fileName,
       sizeBytes: bytes.length,
       createdAtMs: _clock.now().millisecondsSinceEpoch,
@@ -83,6 +88,11 @@ final class ReplayStore {
       notify: false,
     );
     await prune();
+    if (alreadyUploaded && await _store.replayRecord(id) == null) {
+      throw const LocalDataException(
+        'No space for this download. Let your saved replays sync and try again.',
+      );
+    }
     return record;
   }
 
@@ -95,6 +105,7 @@ final class ReplayStore {
           await writer.putReplayRecord(record.copyWith(deliveryId: deliveryId));
         }
       },
+      notify: false,
     );
   }
 
@@ -174,6 +185,19 @@ final class ReplayStore {
       },
       notify: false,
     );
+  }
+
+  /// The match deletion has already committed. Remove only its own replay files.
+  Future<void> removeDetachedFiles(List<String> names) async {
+    for (final name in names) {
+      if (p.basename(name) != name || !name.endsWith('.gur')) continue;
+      try {
+        final file = File(p.join((await _folder()).path, name));
+        if (await file.exists()) await file.delete();
+      } on FileSystemException {
+        AppLog.warn('Could not remove a replay file after match deletion.');
+      }
+    }
   }
 
   /// Removes the replay [id] (file and row).

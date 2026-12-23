@@ -53,13 +53,13 @@ LiveDeliveryResult makeLiveResult({int receivedAtMs = 1000, Uint8List? replay}) 
 
 /// A camera picture that is never looked at (the fakes only count them).
 RawCameraFrame makeRawFrame({int timestampMs = 0}) => RawCameraFrame(
-      nv21: Uint8List(6),
-      width: 2,
-      height: 2,
-      rowStride: 2,
-      rotationDegrees: 0,
-      timestampMs: timestampMs,
-    );
+  nv21: Uint8List(6),
+  width: 2,
+  height: 2,
+  rowStride: 2,
+  rotationDegrees: 0,
+  timestampMs: timestampMs,
+);
 
 /// A stand-in for the phone's camera. Everything it is asked to do is written to [log].
 final class FakeFrameSource implements FrameSource {
@@ -133,6 +133,12 @@ final class FakeLiveSession implements LiveSessionPort {
   LiveSessionStatus _current = const LiveSessionStatus();
   bool disposed = false;
   int frames = 0;
+  int replayRequests = 0;
+  @override
+  void requestRecentFrames() {
+    replayRequests++;
+  }
+
   int relearned = 0;
   int acknowledged = 0;
   final List<LiveInputs> inputHistory = <LiveInputs>[];
@@ -194,20 +200,24 @@ final class FakeLiveSession implements LiveSessionPort {
 
   @override
   void lockSpatialAnchor(List<Point2D> corners) {
-    emitStatus(_current.copyWith(
-      lockedWicketCorners: corners,
-      isSpatialAnchorLocked: true,
-      trackingConfidence: 1.0,
-    ));
+    emitStatus(
+      _current.copyWith(
+        lockedWicketCorners: corners,
+        isSpatialAnchorLocked: true,
+        trackingConfidence: 1.0,
+      ),
+    );
   }
 
   @override
   void unlockSpatialAnchor() {
-    emitStatus(_current.copyWith(
-      isSpatialAnchorLocked: false,
-      clearLockedWicketCorners: true,
-      trackingConfidence: 0.0,
-    ));
+    emitStatus(
+      _current.copyWith(
+        isSpatialAnchorLocked: false,
+        clearLockedWicketCorners: true,
+        trackingConfidence: 0.0,
+      ),
+    );
   }
 
   @override

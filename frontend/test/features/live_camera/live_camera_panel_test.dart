@@ -6,6 +6,7 @@ import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/features/live_camera/presentation/live_camera_panel.dart';
 
 import '../../support/live_fixtures.dart';
+import '../../support/flight_fixtures.dart';
 
 void main() {
   late List<String> log;
@@ -24,6 +25,7 @@ void main() {
     required LiveInputs inputs,
     required void Function(LiveDeliveryResult) onDelivery,
     Future<void> Function()? onMarkStumps,
+    bool awaitingScore = false,
   }) {
     return ProviderScope(
       overrides: [
@@ -34,7 +36,11 @@ void main() {
           return camera;
         }),
         liveSessionOpenerProvider.overrideWithValue((LiveInputs given) async {
-          final FakeLiveSession session = FakeLiveSession('session${sessions.length + 1}', log, given);
+          final FakeLiveSession session = FakeLiveSession(
+            'session${sessions.length + 1}',
+            log,
+            given,
+          );
           sessions.add(session);
           log.add('${session.name}.open');
           return session;
@@ -48,6 +54,7 @@ void main() {
           body: SingleChildScrollView(
             child: LiveCameraPanel(
               matchId: 'match-1',
+              awaitingScore: awaitingScore,
               inputs: inputs,
               onDelivery: onDelivery,
               onMarkStumps: onMarkStumps ?? () async {},
@@ -58,6 +65,18 @@ void main() {
     );
   }
 
+  testWidgets('a marked wicket never fills in an absent distance or re-arms over a review', (
+    tester,
+  ) async {
+    final input = makeLiveInputs().copyWith(wicket: wicketOutline());
+    await tester.pumpWidget(buildPanel(inputs: input, awaitingScore: true, onDelivery: (_) {}));
+    await tester.pumpAndSettle();
+    expect(sessions.single.inputs.cameraToBatterM, isNull);
+    expect(sessions.single.inputs.trackDeliveries, isFalse);
+    expect(find.text('START DELIVERY'), findsNothing);
+    expect(find.textContaining('Score or dismiss'), findsOneWidget);
+  });
+
   testWidgets('starts with tracking disarmed and shows START DELIVERY button', (
     WidgetTester tester,
   ) async {
@@ -65,10 +84,7 @@ void main() {
     LiveDeliveryResult? delivered;
 
     await tester.pumpWidget(
-      buildPanel(
-        inputs: inputs,
-        onDelivery: (LiveDeliveryResult r) => delivered = r,
-      ),
+      buildPanel(inputs: inputs, onDelivery: (LiveDeliveryResult r) => delivered = r),
     );
     await tester.pumpAndSettle();
 
@@ -89,10 +105,7 @@ void main() {
     LiveDeliveryResult? delivered;
 
     await tester.pumpWidget(
-      buildPanel(
-        inputs: inputs,
-        onDelivery: (LiveDeliveryResult r) => delivered = r,
-      ),
+      buildPanel(inputs: inputs, onDelivery: (LiveDeliveryResult r) => delivered = r),
     );
     await tester.pumpAndSettle();
 
@@ -101,12 +114,18 @@ void main() {
     await tester.pump();
 
     // Verify armed state UI
-    expect(find.textContaining('RECORDING DELIVERY... Bowl now!'), findsOneWidget);
+    expect(find.textContaining('RECORDING DELIVERY'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
 
     // Verify session received trackDeliveries == true
     expect(sessions.single.inputs.trackDeliveries, isTrue);
 
+    await tester.ensureVisible(find.text('Missed ball? Keep recent frames'));
+    await tester.tap(find.text('Missed ball? Keep recent frames'));
+    await tester.pump();
+    expect(sessions.single.replayRequests, 1);
+    expect(find.text('Preparing replay…'), findsOneWidget);
+    await tester.ensureVisible(find.text('Cancel'));
     // Tap Cancel
     await tester.tap(find.text('Cancel'));
     await tester.pump();
@@ -124,10 +143,7 @@ void main() {
     LiveDeliveryResult? delivered;
 
     await tester.pumpWidget(
-      buildPanel(
-        inputs: inputs,
-        onDelivery: (LiveDeliveryResult r) => delivered = r,
-      ),
+      buildPanel(inputs: inputs, onDelivery: (LiveDeliveryResult r) => delivered = r),
     );
     await tester.pumpAndSettle();
 
@@ -157,10 +173,7 @@ void main() {
     LiveDeliveryResult? delivered;
 
     await tester.pumpWidget(
-      buildPanel(
-        inputs: inputs,
-        onDelivery: (LiveDeliveryResult r) => delivered = r,
-      ),
+      buildPanel(inputs: inputs, onDelivery: (LiveDeliveryResult r) => delivered = r),
     );
     await tester.pumpAndSettle();
 
@@ -186,10 +199,7 @@ void main() {
     LiveDeliveryResult? delivered;
 
     await tester.pumpWidget(
-      buildPanel(
-        inputs: inputs,
-        onDelivery: (LiveDeliveryResult r) => delivered = r,
-      ),
+      buildPanel(inputs: inputs, onDelivery: (LiveDeliveryResult r) => delivered = r),
     );
     await tester.pumpAndSettle();
 

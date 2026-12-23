@@ -23,6 +23,20 @@ void main() {
       await detector.dispose();
     });
 
+    test('retains measured peaks and distinguishes a missing window from silence', () {
+      final samples = Int16List(13230)..[6615] = 32767;
+      detector.processPcm16(samples: samples, timestampMs: 1000);
+      final levels = detector.peaksAround(1150);
+      expect(levels, hasLength(21));
+      expect(levels[10], 255);
+      expect(levels.first, 0);
+      expect(detector.covers(1050, 1250), isTrue);
+      expect(detector.covers(1500, 1700), isFalse);
+      detector.clear();
+      expect(detector.hasAudioStream, isFalse);
+      expect(detector.peaksAround(1150), everyElement(isNull));
+    });
+
     test('ignores steady ambient background noise without false spikes', () async {
       // 1 second of steady low-amplitude white noise
       final Int16List noise = Int16List(44100);
@@ -89,4 +103,3 @@ void main() {
     });
   });
 }
-

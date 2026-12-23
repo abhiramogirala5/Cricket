@@ -34,7 +34,7 @@ final class ApiException extends AppException {
   bool get isTokenExpired => code == 'TOKEN_EXPIRED';
   bool get isUnauthorized => statusCode == 401;
   bool get isServerError => (statusCode ?? 0) >= 500;
-  bool get isRateLimited => code == 'RATE_LIMITED';
+  bool get isRateLimited => statusCode == 429 || code == 'RATE_LIMITED';
 
   @override
   String get userMessage {

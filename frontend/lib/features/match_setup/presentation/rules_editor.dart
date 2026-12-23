@@ -73,7 +73,12 @@ class RulesEditor extends StatelessWidget {
                   : null,
             ),
             const SizedBox(height: AppSpacing.xs),
-            Text('Shoulder bouncers allowed per over', style: text.titleSmall),
+            Text(
+              rules.bouncedAboveShoulderIsNoBall
+                  ? 'Every shoulder-high bouncer is a no-ball'
+                  : 'Shoulder bouncers allowed per over',
+              style: text.titleSmall,
+            ),
             const SizedBox(height: AppSpacing.xs),
             Wrap(
               spacing: AppSpacing.sm,
@@ -86,12 +91,12 @@ class RulesEditor extends StatelessWidget {
                   ChoiceChip(
                     label: Text(label),
                     selected: rules.maxBouncersPerOver == limit,
-                    onSelected: rules.noBallEnabled
+                    onSelected: rules.noBallEnabled && !rules.bouncedAboveShoulderIsNoBall
                         ? (_) => onChanged(
-                              limit == null
-                                  ? rules.copyWith(clearMaxBouncers: true)
-                                  : rules.copyWith(maxBouncersPerOver: limit),
-                            )
+                            limit == null
+                                ? rules.copyWith(clearMaxBouncers: true)
+                                : rules.copyWith(maxBouncersPerOver: limit),
+                          )
                         : null,
                   ),
               ],
@@ -99,16 +104,18 @@ class RulesEditor extends StatelessWidget {
             if (showEdgeReview)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('UltraEdge review'),
-                subtitle: const Text('Bat-ball sound & deflection detection'),
+                title: const Text('Edge review'),
+                subtitle: const Text(
+                  'Compare motion with microphone peaks around possible contact.',
+                ),
                 value: rules.edgeReviewEnabled,
                 onChanged: (bool value) => onChanged(rules.copyWith(edgeReviewEnabled: value)),
               ),
             if (showLbwReview)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('LBW & 3D wicket-hit review'),
-                subtitle: const Text('3D ball-tracking path & Law 36 LBW projection'),
+                title: const Text('LBW and wicket review'),
+                subtitle: const Text('Single-camera projection. The umpire decides.'),
                 value: rules.lbwReviewEnabled,
                 onChanged: (bool value) => onChanged(rules.copyWith(lbwReviewEnabled: value)),
               ),
@@ -116,8 +123,8 @@ class RulesEditor extends StatelessWidget {
             Text('How wide is a wide?', style: text.titleSmall),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'A ball is a wide when it passes further from the batter than this share of the '
-              'batter’s height.',
+              'Off-side reach uses this share of standing height. Set the batting hand for a '
+              'tighter leg-side line at the wicket. Without it, both sides use the same reach.',
               style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
             ),
             Slider(
@@ -130,8 +137,8 @@ class RulesEditor extends StatelessWidget {
               label: '${(rules.lateralReachMultiplier * 100).round()}%',
               onChanged: rules.wideEnabled
                   ? (double value) => onChanged(
-                        rules.copyWith(lateralReachMultiplier: _roundToFiveHundredths(value)),
-                      )
+                      rules.copyWith(lateralReachMultiplier: _roundToFiveHundredths(value)),
+                    )
                   : null,
             ),
             Row(

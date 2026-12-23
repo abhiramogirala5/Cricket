@@ -4,6 +4,7 @@ import 'package:gully_umpire/core/utils/clock.dart';
 import 'package:gully_umpire/core/utils/id_generator.dart';
 import 'package:gully_umpire/data/local/local_store.dart';
 import 'package:gully_umpire/data/local/local_writer.dart';
+import 'package:gully_umpire/data/replays/replay_store.dart';
 import 'package:gully_umpire/data/repositories/repository_inputs.dart';
 import 'package:gully_umpire/domain/aggregates/match_bundle.dart';
 import 'package:gully_umpire/domain/aggregates/match_list_item.dart';
@@ -23,7 +24,9 @@ class MatchRepository {
     required AppClock clock,
     required IdGenerator ids,
     required bool syncEnabled,
+    ReplayStore? replays,
   })  : _store = store,
+        _replays = replays,
         _clock = clock,
         _ids = ids,
         _syncEnabled = syncEnabled;
@@ -38,6 +41,7 @@ class MatchRepository {
   static const int maxEvidenceBytes = 64 * 1024;
 
   final LocalStore _store;
+  final ReplayStore? _replays;
   final AppClock _clock;
   final IdGenerator _ids;
   final bool _syncEnabled;
@@ -560,16 +564,16 @@ class MatchRepository {
   }
 
   /// Deletes a match from this phone and, once online, from the server.
-  Future<void> deleteMatch(String matchId) {
-    return _store.transaction<void>((LocalWriter writer) async {
+  Future<void> deleteMatch(String matchId) async {
+    final files = await _store.transaction<List<String>>((LocalWriter writer) async {
       final CricketMatch? match = await writer.match(matchId);
       if (match == null) {
-        return;
+        return const [];
       }
       final DateTime now = _clock.now();
       // Changes that never reached the server are pointless now.
       await writer.dropOutboxForMatch(matchId);
-      await writer.deleteMatchData(matchId);
+      final files = await writer.deleteMatchData(matchId);
       await _enqueue(
         writer,
         SyncEntityType.match,
@@ -577,7 +581,10 @@ class MatchRepository {
         <String, Object?>{'id': matchId},
         now,
       );
+      return files;
     });
+    // Keep the files if the database transaction rolls back.
+    if (files.isNotEmpty) await _replays?.removeDetachedFiles(files);
   }
 
   // ---- Helpers ----------------------------------------------------------------------------

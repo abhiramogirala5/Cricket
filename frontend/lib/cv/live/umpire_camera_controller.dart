@@ -47,11 +47,11 @@ final class UmpireCameraController extends ChangeNotifier {
     required LiveInputs inputs,
     KeepAwake? keepAwake,
     double? initialZoom,
-  })  : _openCamera = openCamera,
-        _openSession = openSession,
-        _inputs = inputs,
-        _keepAwake = keepAwake,
-        _initialZoom = initialZoom;
+  }) : _openCamera = openCamera,
+       _openSession = openSession,
+       _inputs = inputs,
+       _keepAwake = keepAwake,
+       _initialZoom = initialZoom;
 
   final FrameSourceOpener _openCamera;
   final LiveSessionOpener _openSession;
@@ -74,6 +74,7 @@ final class UmpireCameraController extends ChangeNotifier {
 
   /// Completes when the latest [start] attempt has finished (opened, failed or given up).
   Future<void>? _opening;
+  Future<void> _closing = Future<void>.value();
 
   CameraPhase get phase => _phase;
 
@@ -172,6 +173,7 @@ final class UmpireCameraController extends ChangeNotifier {
     _opening = finished.future;
     try {
       await earlier;
+      await _closing;
       if (_isStale(generation)) {
         return;
       }
@@ -250,7 +252,7 @@ final class UmpireCameraController extends ChangeNotifier {
       _status = const LiveSessionStatus();
       notifyListeners();
     }
-    await _finish(detached);
+    await _queueRelease(detached);
   }
 
   /// The zoom to set the next time the camera opens (the zoom the stumps were marked at).
@@ -277,6 +279,13 @@ final class UmpireCameraController extends ChangeNotifier {
   }
 
   /// Makes the tracker learn the scene again (after the phone was moved on purpose).
+  void chooseBatterAt(Point2D point) {
+    final active = _session;
+    if (active is LiveVisionSession) active.chooseBatterAt(point);
+  }
+
+  void requestRecentFrames() => _session?.requestRecentFrames();
+
   void relearn() => _session?.relearn();
 
   /// Says that the person has looked at the stumps after the scene changed.
@@ -308,6 +317,11 @@ final class UmpireCameraController extends ChangeNotifier {
     _statusSub = null;
     _resultSub = null;
     return detached;
+  }
+
+  // Android may resume while the previous stream is still closing.
+  Future<void> _queueRelease(_Detached detached) {
+    return _closing = _closing.then((_) => _finish(detached));
   }
 
   Future<void> _finish(_Detached detached) async {
@@ -372,7 +386,7 @@ final class UmpireCameraController extends ChangeNotifier {
       return;
     }
     _disposed = true;
-    unawaited(_finish(_detach()).whenComplete(_results.close));
+    unawaited(_queueRelease(_detach()).whenComplete(_results.close));
     super.dispose();
   }
 }

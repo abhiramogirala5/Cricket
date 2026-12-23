@@ -26,7 +26,7 @@ final class LiveSettings {
 
   static String zoomKey(String matchId) => 'live_zoom:$matchId';
 
-  static String distanceKey(String matchId) => 'live_distance_ft:$matchId';
+  static String distanceKey(String matchId) => 'live_measured_ft:$matchId';
 
   /// The shortest and longest phone-to-batter distance (feet) that is believed.
   static const double minDistanceFeet = 10;
@@ -41,6 +41,16 @@ final class LiveSettings {
       notify: false,
     );
   }
+
+  Future<BallKind> ballFor(String matchId) async {
+    final raw = await _store.meta('live_ball:$matchId');
+    return raw == null ? ballKind() : BallKind.fromWire(raw);
+  }
+
+  Future<void> setBallFor(String matchId, BallKind kind) => _store.transaction<void>(
+    (writer) => writer.setMeta('live_ball:$matchId', kind.wire),
+    notify: false,
+  );
 
   /// Time (seconds) the camera remains armed for a delivery before auto-timing out.
   Future<int> deliveryTimeoutSeconds() async {
@@ -68,8 +78,7 @@ final class LiveSettings {
 
   Future<void> setContinuousTracking(bool enabled) {
     return _store.transaction<void>(
-      (LocalWriter writer) =>
-          writer.setMeta(continuousTrackingKey, enabled ? 'true' : 'false'),
+      (LocalWriter writer) => writer.setMeta(continuousTrackingKey, enabled ? 'true' : 'false'),
       notify: false,
     );
   }
@@ -111,7 +120,8 @@ final class LiveSettings {
   /// Remembers the distance for [matchId]; `null` forgets it (no ball speed is shown then).
   Future<void> setDistanceFeetFor(String matchId, double? feet) {
     return _store.transaction<void>(
-      (LocalWriter writer) => writer.setMeta(distanceKey(matchId), feet == null ? '' : feet.toString()),
+      (LocalWriter writer) =>
+          writer.setMeta(distanceKey(matchId), feet == null ? '' : feet.toString()),
       notify: false,
     );
   }

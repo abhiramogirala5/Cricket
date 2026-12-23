@@ -12,3 +12,8 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Generated from a locally supplied evaluation checkpoint.
+/app/src/debug/assets/ball-local.onnx
+
+/app/src/debug/assets/pose_landmarker_full.task

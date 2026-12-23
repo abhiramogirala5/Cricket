@@ -31,10 +31,12 @@ LiveInputs liveInputsFor({
   final MatchPlayer? matchPlayer = strikerId == null ? null : bundle.matchPlayerById(strikerId);
   final Player? player = strikerId == null ? null : bundle.playerById(strikerId);
   final int? declaredCm = matchPlayer?.declaredHeightCm ?? player?.declaredHeightCm;
-  final BattingHand hand = matchPlayer?.battingHand != null && matchPlayer!.battingHand != BattingHand.unknown
+  final BattingHand hand =
+      matchPlayer?.battingHand != null && matchPlayer!.battingHand != BattingHand.unknown
       ? matchPlayer.battingHand
       : (player?.battingHand ?? BattingHand.unknown);
   return LiveInputs(
+    strikerId: strikerId,
     policy: policy,
     rules: umpiringRulesFor(bundle.rules, config),
     batsmanHeightM: strikerId == null

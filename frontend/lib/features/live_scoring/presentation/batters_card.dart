@@ -32,18 +32,23 @@ class BattersCard extends StatelessWidget {
                 const Icon(Icons.sports_baseball_outlined, size: 20, color: AppColors.ballRed),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: Text(
-                    bowlerId == null ? 'Bowler not chosen' : board.bundle.playerName(bowlerId),
-                    style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        bowlerId == null ? 'Bowler not chosen' : board.bundle.playerName(bowlerId),
+                        style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (bowlerId != null)
+                        Text(
+                          bowlerFigures(board.bowlerLine(bowlerId)),
+                          style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
+                        ),
+                    ],
                   ),
                 ),
-                if (bowlerId != null)
-                  Text(
-                    bowlerFigures(board.bowlerLine(bowlerId)),
-                    style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
-                  ),
               ],
             ),
           ],
@@ -75,7 +80,9 @@ class _BatterRow extends StatelessWidget {
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: Text(
-            id == null ? 'Batter not chosen' : '${board.bundle.playerName(id)}${onStrike ? ' *' : ''}',
+            id == null
+                ? 'Batter not chosen'
+                : '${board.bundle.playerName(id)}${onStrike ? ' *' : ''}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: text.titleSmall?.copyWith(

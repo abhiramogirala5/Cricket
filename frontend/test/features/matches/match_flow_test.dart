@@ -57,8 +57,8 @@ void main() {
         markByHand: true,
       );
       expect(step.kind, MatchStepKind.scan);
-      expect(step.label, 'Mark the stumps');
-      expect(step.hint, contains('stumps'));
+      expect(step.label, 'Mark the wicket');
+      expect(step.hint, contains('wicket'));
       expect(step.hint, contains('score by hand'));
     });
 

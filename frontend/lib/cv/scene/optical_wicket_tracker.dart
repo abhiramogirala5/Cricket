@@ -15,7 +15,32 @@ final class OpticalWicketResult extends Equatable {
     required this.isOpticallyRefined,
     required this.family,
     this.statusMessage = '',
+    this.frameMs,
   });
+
+  final int? frameMs;
+
+  /// Require the same edges in two distinct, recent optical frames.
+  bool corroborates(OpticalWicketResult? earlier) {
+    if (earlier == null ||
+        !isOpticallyRefined ||
+        !earlier.isOpticallyRefined ||
+        !(confidence >= 0.82 && earlier.confidence >= 0.82) ||
+        family != earlier.family ||
+        corners.length != 4 ||
+        earlier.corners.length != 4 ||
+        frameMs == null ||
+        earlier.frameMs == null) {
+      return false;
+    }
+    final gap = frameMs! - earlier.frameMs!;
+    if (gap <= 0 || gap > 1600) return false;
+    final tolerance = (corners.first.distanceTo(corners[2]) * 0.1).clamp(0.006, 0.025);
+    return List.generate(
+      4,
+      (i) => corners[i].distanceTo(earlier.corners[i]),
+    ).every((d) => d <= tolerance);
+  }
 
   /// The 4 polygon corners in normalized screen coordinates:
   /// [topLeft, topRight, bottomRight, bottomLeft].
@@ -34,7 +59,14 @@ final class OpticalWicketResult extends Equatable {
   final String statusMessage;
 
   @override
-  List<Object?> get props => <Object?>[corners, confidence, isOpticallyRefined, family, statusMessage];
+  List<Object?> get props => <Object?>[
+    corners,
+    confidence,
+    isOpticallyRefined,
+    family,
+    statusMessage,
+    frameMs,
+  ];
 }
 
 /// The result of spatial anchor tracking across consecutive frames.
@@ -63,12 +95,8 @@ final class AnchorTrackingResult extends Equatable {
 
 /// A visual anchor feature point and its grayscale template patch.
 final class _AnchorPoint {
-  _AnchorPoint({
-    required this.u,
-    required this.v,
-    required this.patch,
-    Uint8List? originalPatch,
-  }) : originalPatch = originalPatch ?? Uint8List.fromList(patch);
+  _AnchorPoint({required this.u, required this.v, required this.patch, Uint8List? originalPatch})
+    : originalPatch = originalPatch ?? Uint8List.fromList(patch);
 
   double u;
   double v;
@@ -121,10 +149,7 @@ final class _AnchorPoint {
 /// 2. Tracking camera motion (spatial anchor) so the marked wicket remains locked on the
 ///    physical object in world space when the camera pans, tilts, or shakes.
 final class OpticalWicketTracker {
-  OpticalWicketTracker({
-    this.searchRadiusPixels = 16,
-    this.patchRadius = 5,
-  });
+  OpticalWicketTracker({this.searchRadiusPixels = 16, this.patchRadius = 5});
 
   /// Maximum pixel displacement searched between consecutive frames.
   final int searchRadiusPixels;
@@ -139,7 +164,8 @@ final class OpticalWicketTracker {
   int _adaptCounter = 0;
 
   bool get isAnchorLocked => _isLocked && _corners != null && _anchors != null;
-  List<Point2D>? get currentCorners => _corners != null ? List<Point2D>.unmodifiable(_corners!) : null;
+  List<Point2D>? get currentCorners =>
+      _corners != null ? List<Point2D>.unmodifiable(_corners!) : null;
 
   /// Analyzes the visual pixels in [frame] around [searchCenter] to detect the true physical
   /// boundaries of [family] (e.g. 3 vertical stumps, chair, brick stack, bucket, bottles, etc.).
@@ -160,11 +186,9 @@ final class OpticalWicketTracker {
     double? batterHeightNorm,
     bool inferFamily = false,
   }) {
-    final bool hasBatterScale =
-        batterHeightNorm != null && batterHeightNorm > 0.05;
+    final bool hasBatterScale = batterHeightNorm != null && batterHeightNorm > 0.05;
     final double? batterExpectedHNorm = hasBatterScale
-        ? ((batterHeightNorm / 1.58) * typicalWicketHeightMetres(family))
-            .clamp(0.025, 0.45)
+        ? ((batterHeightNorm / 1.58) * typicalWicketHeightMetres(family)).clamp(0.025, 0.45)
         : null;
 
     if (searchCenter != null) {
@@ -250,11 +274,17 @@ final class OpticalWicketTracker {
     final List<(double wNorm, double hNorm)> scales = <(double, double)>[];
     if (batterHeightNorm != null && batterHeightNorm > 0.05) {
       final List<WicketFamily> scaleFamilies = inferFamily
-          ? <WicketFamily>[WicketFamily.traditionalStumps, WicketFamily.brickStack, WicketFamily.chair]
+          ? <WicketFamily>[
+              WicketFamily.traditionalStumps,
+              WicketFamily.brickStack,
+              WicketFamily.chair,
+            ]
           : <WicketFamily>[family];
       for (final WicketFamily sf in scaleFamilies) {
-        final double hNorm =
-            ((batterHeightNorm / 1.58) * typicalWicketHeightMetres(sf)).clamp(0.03, 0.35);
+        final double hNorm = ((batterHeightNorm / 1.58) * typicalWicketHeightMetres(sf)).clamp(
+          0.03,
+          0.35,
+        );
         final double ratio = _familyAspectRatio(sf);
         scales.add(((hNorm * ratio).clamp(0.02, 0.25), hNorm));
       }
@@ -377,12 +407,12 @@ final class OpticalWicketTracker {
           if (flankArea <= 0) continue;
 
           final double inEdge = rectSum(edgeInt, bx0, topGy, bx1, gy) / inArea;
-          final double outEdge = (rectSum(edgeInt, lx0, topGy, bx0, gy) +
-                  rectSum(edgeInt, bx1, topGy, rx1, gy)) /
+          final double outEdge =
+              (rectSum(edgeInt, lx0, topGy, bx0, gy) + rectSum(edgeInt, bx1, topGy, rx1, gy)) /
               flankArea;
           final double inLuma = rectSum(lumaInt, bx0, topGy, bx1, gy) / inArea;
-          final double outLuma = (rectSum(lumaInt, lx0, topGy, bx0, gy) +
-                  rectSum(lumaInt, bx1, topGy, rx1, gy)) /
+          final double outLuma =
+              (rectSum(lumaInt, lx0, topGy, bx0, gy) + rectSum(lumaInt, bx1, topGy, rx1, gy)) /
               flankArea;
 
           final double edgeDiff = math.max(0.0, inEdge - outEdge * 0.85);
@@ -438,16 +468,16 @@ final class OpticalWicketTracker {
   }
 
   static double _familyAspectRatio(WicketFamily family) => switch (family) {
-        WicketFamily.traditionalStumps => 0.08 / 0.16,
-        WicketFamily.chair => 0.14 / 0.18,
-        WicketFamily.bucket => 0.12 / 0.12,
-        WicketFamily.brickStack => 0.10 / 0.14,
-        WicketFamily.bottleStack => 0.10 / 0.12,
-        WicketFamily.coneStack => 0.10 / 0.14,
-        WicketFamily.bagOrObject => 0.12 / 0.14,
-        WicketFamily.wallTarget => 0.10 / 0.16,
-        WicketFamily.unknownPhysicalObject => 0.10 / 0.14,
-      };
+    WicketFamily.traditionalStumps => 0.08 / 0.16,
+    WicketFamily.chair => 0.14 / 0.18,
+    WicketFamily.bucket => 0.12 / 0.12,
+    WicketFamily.brickStack => 0.10 / 0.14,
+    WicketFamily.bottleStack => 0.10 / 0.12,
+    WicketFamily.coneStack => 0.10 / 0.14,
+    WicketFamily.bagOrObject => 0.12 / 0.14,
+    WicketFamily.wallTarget => 0.10 / 0.16,
+    WicketFamily.unknownPhysicalObject => 0.10 / 0.14,
+  };
 
   OpticalWicketResult _evaluateWicketAt({
     required LumaFrame frame,
@@ -495,7 +525,9 @@ final class OpticalWicketTracker {
     final int cy = (center.y * height).round().clamp(10, height - 10);
 
     // Search window: wide enough to enclose chairs, brick stacks, buckets, and stumps without clipping
-    final int roiHalfW = math.max((priorW * 0.95).round(), (priorH * 0.65).round()).clamp(10, width ~/ 3);
+    final int roiHalfW = math
+        .max((priorW * 0.95).round(), (priorH * 0.65).round())
+        .clamp(10, width ~/ 3);
     final int roiTopH;
     final int roiBottomH;
     if (isCentroid) {
@@ -583,8 +615,14 @@ final class OpticalWicketTracker {
     final double peakContrast = colMeanGrad > 0 ? maxSmoothGrad / colMeanGrad : 0.0;
     final double fgContrastRatio = colMeanFg > 0 ? maxSmoothFg / colMeanFg : 0.0;
 
-    final int gradThreshold = math.max(10, (meanGrad * 1.35 * sampledRows / (roiHeight / 2).clamp(1.0, 200.0)).round());
-    final int gradFloorThreshold = math.max(12, ((totalGrad / (roiWidth * math.max(1, roiHeight ~/ 2))) * 1.35).round());
+    final int gradThreshold = math.max(
+      10,
+      (meanGrad * 1.35 * sampledRows / (roiHeight / 2).clamp(1.0, 200.0)).round(),
+    );
+    final int gradFloorThreshold = math.max(
+      12,
+      ((totalGrad / (roiWidth * math.max(1, roiHeight ~/ 2))) * 1.35).round(),
+    );
     final int effectiveGradThresh = math.min(gradThreshold, gradFloorThreshold);
     final int fgThresh = math.max(14 * sampledRows, (colMeanFg * 1.30).round());
 
@@ -623,7 +661,8 @@ final class OpticalWicketTracker {
           curEnd = i;
           curEnergy += smoothedGrad[i] + smoothedFg[i];
         } else {
-          final double distPenalty = 1.0 - (((((curStart + curEnd) / 2) - roiMid).abs() / roiWidth) * 0.5);
+          final double distPenalty =
+              1.0 - (((((curStart + curEnd) / 2) - roiMid).abs() / roiWidth) * 0.5);
           final double score = curEnergy * distPenalty;
           if (score > bestClusterScore) {
             bestClusterScore = score;
@@ -637,7 +676,8 @@ final class OpticalWicketTracker {
       }
     }
     if (curStart != -1) {
-      final double distPenalty = 1.0 - (((((curStart + curEnd) / 2) - roiMid).abs() / roiWidth) * 0.5);
+      final double distPenalty =
+          1.0 - (((((curStart + curEnd) / 2) - roiMid).abs() / roiWidth) * 0.5);
       final double score = curEnergy * distPenalty;
       if (score > bestClusterScore) {
         bestClusterStart = curStart;
@@ -648,9 +688,11 @@ final class OpticalWicketTracker {
     final int peakLeft = bestClusterStart;
     final int peakRight = bestClusterEnd;
 
-    final bool structuredColumns = (peakPerRow >= 5.5 || fgContrastRatio >= 1.35) &&
+    final bool structuredColumns =
+        (peakPerRow >= 5.5 || fgContrastRatio >= 1.35) &&
         (peakContrast >= 1.30 || fgContrastRatio >= 1.30 || strongColCount <= roiWidth * 0.65);
-    final bool edgesFound = (totalGrad > 60 || totalFg > 120 * sampledRows) &&
+    final bool edgesFound =
+        (totalGrad > 60 || totalFg > 120 * sampledRows) &&
         peakLeft != -1 &&
         peakRight > peakLeft &&
         (peakRight - peakLeft) >= 3 &&
@@ -791,7 +833,8 @@ final class OpticalWicketTracker {
       detectedHeight = detectedBottom - detectedTop;
     }
 
-    final bool allowsWideShape = inferFamily ||
+    final bool allowsWideShape =
+        inferFamily ||
         family == WicketFamily.chair ||
         family == WicketFamily.brickStack ||
         family == WicketFamily.bucket ||
@@ -822,7 +865,10 @@ final class OpticalWicketTracker {
     final double sepFactor = (lumaSeparation / 35.0).clamp(0.0, 1.0);
     final double strengthFactor = (peakPerRow / 40.0).clamp(0.0, 1.0);
     final double confidence = genuineObject
-        ? (0.76 + 0.19 * (0.45 * edgeFactor + 0.30 * strengthFactor + 0.25 * sepFactor)).clamp(0.76, 0.95)
+        ? (0.76 + 0.19 * (0.45 * edgeFactor + 0.30 * strengthFactor + 0.25 * sepFactor)).clamp(
+            0.76,
+            0.95,
+          )
         : 0.62;
 
     WicketFamily effectiveFamily = family;
@@ -830,7 +876,9 @@ final class OpticalWicketTracker {
       final double boxH = (detectedBottom - detectedTop) * height;
       final double boxW = (right - left) * width;
       final double hOverW = boxH / math.max(1.0, boxW);
-      final double interiorVertAvg = (interiorSamples > 0) ? (interiorVertSum / interiorSamples) : 0.0;
+      final double interiorVertAvg = (interiorSamples > 0)
+          ? (interiorVertSum / interiorSamples)
+          : 0.0;
       effectiveFamily = _inferWicketFamily(
         hOverW: hOverW,
         detectedHeightNorm: detectedHeight,
@@ -847,6 +895,7 @@ final class OpticalWicketTracker {
 
     return OpticalWicketResult(
       corners: refinedCorners,
+      frameMs: frame.timestampMs,
       confidence: confidence,
       isOpticallyRefined: genuineObject,
       family: effectiveFamily,
@@ -933,7 +982,10 @@ final class OpticalWicketTracker {
       final int u = (p.x * width).round();
       final int v = (p.y * height).round();
 
-      if (u < patchRadius || u >= width - patchRadius || v < patchRadius || v >= height - patchRadius) {
+      if (u < patchRadius ||
+          u >= width - patchRadius ||
+          v < patchRadius ||
+          v >= height - patchRadius) {
         continue;
       }
 
@@ -1102,10 +1154,7 @@ final class OpticalWicketTracker {
       // Update polygon corners
       final List<Point2D> updatedCorners = <Point2D>[
         for (final Point2D p in corners)
-          Point2D(
-            (p.x + normDx).clamp(0.02, 0.98),
-            (p.y + normDy).clamp(0.02, 0.98),
-          ),
+          Point2D((p.x + normDx).clamp(0.02, 0.98), (p.y + normDy).clamp(0.02, 0.98)),
       ];
       _corners = updatedCorners;
 
@@ -1219,10 +1268,7 @@ final class OpticalWicketTracker {
 
       final List<Point2D> recoveredCorners = <Point2D>[
         for (final Point2D p in corners)
-          Point2D(
-            (p.x + normDx).clamp(0.02, 0.98),
-            (p.y + normDy).clamp(0.02, 0.98),
-          ),
+          Point2D((p.x + normDx).clamp(0.02, 0.98), (p.y + normDy).clamp(0.02, 0.98)),
       ];
       _corners = recoveredCorners;
 

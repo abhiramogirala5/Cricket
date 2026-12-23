@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:gully_umpire/core/errors/app_exception.dart';
 import 'package:gully_umpire/core/utils/app_log.dart';
+import 'package:gully_umpire/core/utils/clock.dart';
 import 'package:gully_umpire/cv/live/replay_codec.dart';
 import 'package:gully_umpire/data/remote/replay_api.dart';
 import 'package:gully_umpire/data/replays/replay_record.dart';
@@ -20,6 +21,7 @@ final class ReplayUploader {
     required ReplayStore store,
     required ReplayApi api,
     required ConnectivityMonitor connectivity,
+    this.clock = const SystemClock(),
     this.pollInterval = const Duration(minutes: 1),
     this.batchSize = 3,
     this.kickDelay = const Duration(seconds: 2),
@@ -30,6 +32,9 @@ final class ReplayUploader {
   final ReplayStore _store;
   final ReplayApi _api;
   final ConnectivityMonitor _connectivity;
+  final AppClock clock;
+  DateTime? _retryAt;
+  int _serverFailures = 0;
 
   /// How often waiting replays are tried while the app is open.
   final Duration pollInterval;
@@ -55,6 +60,7 @@ final class ReplayUploader {
     }
     _started = true;
     await _store.recoverInterrupted();
+    if (_disposed) return;
     _connectivitySub = _connectivity.onlineChanges.listen((bool online) {
       if (online) {
         kick();
@@ -106,17 +112,21 @@ final class ReplayUploader {
   }
 
   Future<int> _run() async {
-    if (_disposed || !await _connectivity.isOnline()) {
+    final DateTime? retryAt = _retryAt;
+    if (_disposed || (retryAt != null && clock.now().isBefore(retryAt))) {
       return 0;
     }
-    int uploaded = 0;
     final List<ReplayRecord> waiting = await _store.pendingUploads(limit: batchSize);
+    if (waiting.isEmpty || _disposed || !await _connectivity.isOnline()) return 0;
+    int uploaded = 0;
     for (final ReplayRecord record in waiting) {
       if (_disposed) {
         break;
       }
       final _Step step = await _send(record);
       if (step == _Step.sent) {
+        _serverFailures = 0;
+        _retryAt = null;
         uploaded += 1;
       } else if (step == _Step.stop) {
         break;
@@ -151,11 +161,10 @@ final class ReplayUploader {
         frameCount: reader.frameCount,
         durationMs: reader.durationMs,
       );
-      final ReplayUploadTarget? target = announcement.upload;
-      if (!announcement.alreadyStored && target != null) {
-        await _api.upload(target, bytes);
+      if (!announcement.alreadyStored) {
+        await _api.upload(announcement.upload!, bytes);
+        await _api.complete(record.id);
       }
-      await _api.complete(record.id);
       await _store.markUploaded(record.id, record.id);
       return _Step.sent;
     } on SessionExpiredException {
@@ -168,6 +177,13 @@ final class ReplayUploader {
     } on ApiException catch (error) {
       AppLog.warn('A replay was not accepted (${error.code}).');
       final bool serverSide = error.isServerError || error.isRateLimited;
+      if (serverSide) {
+        // Scoring more balls and reconnecting must respect the same storage cooldown.
+        final Duration delay = Duration(minutes: 1 << _serverFailures);
+        if (_serverFailures < 4) _serverFailures++;
+        final Duration requested = error.retryAfter ?? Duration.zero;
+        _retryAt = clock.now().add(requested > delay ? requested : delay);
+      }
       // 503 means the server has no storage set up: every replay would fail the same way.
       await _store.markFailed(record.id, error.message, countAttempt: !serverSide);
       return serverSide ? _Step.stop : _Step.failed;

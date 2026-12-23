@@ -298,6 +298,10 @@ void main() {
       expect(view.active!.userId, 'user-2');
       expect(backend.adapter.sentJson(0)['display_name'], 'Asha');
       await manager.whenBackgroundSettled();
+      expect(backend.adapter.paths, <String>['/api/v1/auth/register']);
+      expect(await view.active!.store.meta(RestoreService.restoredMetaKey), isNotNull);
+      await manager.restoreNow();
+      expect(backend.count('GET', '/teams'), 1, reason: 'explicit restore remains available');
     });
 
     test('a new phone gets its matches, teams and players from the server once', () async {
@@ -439,6 +443,24 @@ void main() {
   });
 
   group('an ended session', () {
+    test('profile expiry prompts sign-in even with an empty outbox', () async {
+      await manager.start();
+      final view = await manager.login(email: 'a@b.com', password: 'correct-horse');
+      await manager.whenBackgroundSettled();
+      final engine = view.active!.syncEngine!;
+      backend.refuseTokens = true;
+      await expectLater(
+        manager.updateProfile(displayName: 'Scorer'),
+        throwsA(isA<SessionExpiredException>()),
+      );
+      await waitUntil(() async => engine.state.needsSignIn);
+      backend.refuseTokens = false;
+      await manager.login(email: 'a@b.com', password: 'correct-horse');
+      await manager.whenBackgroundSettled();
+      expect(engine.state.needsSignIn, isFalse);
+      expect(backend.count('POST', '/sync/push'), 0);
+    });
+
     test('the same account signing in again keeps its open data and resumes syncing', () async {
       await manager.start();
       final SessionView first = await manager.login(email: 'a@b.com', password: 'correct-horse');

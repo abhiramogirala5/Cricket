@@ -5,14 +5,25 @@ import 'package:gully_umpire/cv/live/batter_region.dart';
 import 'package:gully_umpire/cv/live/nv21_crop.dart';
 
 Polygon box(double left, double top, double right, double bottom) => Polygon(<Point2D>[
-      Point2D(left, top),
-      Point2D(right, top),
-      Point2D(right, bottom),
-      Point2D(left, bottom),
-    ]);
+  Point2D(left, top),
+  Point2D(right, top),
+  Point2D(right, bottom),
+  Point2D(left, bottom),
+]);
 
 void main() {
   group('BatterRegion.forWicket', () {
+    test('a low improvised wicket leaves room for the player above it', () {
+      final crop = BatterRegion.forWicket(
+        wicket: box(0.48, 0.65, 0.52, 0.67),
+        uprightWidth: 720,
+        uprightHeight: 1280,
+        allowLowTarget: true,
+      )!;
+      expect(crop.top, lessThanOrEqualTo(260));
+      expect(crop.bottom, greaterThan(900));
+      expect(crop.right - crop.left, greaterThan(400));
+    });
     test('is centred on the wicket and reaches well above it', () {
       // Binary fractions, so that every number below is exact.
       final PixelRect? region = BatterRegion.forWicket(

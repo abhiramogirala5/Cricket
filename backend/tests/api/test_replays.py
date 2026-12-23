@@ -15,7 +15,7 @@ from app.models.replay_clip import ReplayClip
 from app.services.replay_service import storage_path_for
 from app.services.storage import StorageError
 from tests.fakes import FakeStorage
-from tests.helpers import API, Account, register, uid
+from tests.helpers import API, Account, event, push_ok, register, seed_match, uid
 
 FILE = b"GUR1" + bytes(range(200))
 
@@ -59,6 +59,23 @@ async def stored(
     assert done.status_code == 200, done.text
     result: dict[str, Any] = done.json()
     return result
+
+
+async def test_match_delete_removes_only_its_owners_replays(
+    replay_client: httpx.AsyncClient, storage: FakeStorage
+) -> None:
+    account = await register(replay_client)
+    other = await register(replay_client)
+    match = await seed_match(replay_client, account)
+    gone = await stored(replay_client, account, storage, match_id=match.match)
+    kept = await stored(replay_client, account, storage)
+    foreign = await stored(replay_client, other, storage, match_id=match.match)
+    await push_ok(replay_client, account, [event("MATCH", {"id": match.match}, action="DELETE")])
+    assert len(storage.deleted) == 1
+    assert gone["id"] in storage.deleted[0]
+    for owner, expected in [(account, kept), (other, foreign)]:
+        response = await replay_client.get(f"{API}/replays", headers=owner.headers)
+        assert [item["id"] for item in response.json()["items"]] == [expected["id"]]
 
 
 async def test_announce_returns_an_upload_target(

@@ -44,7 +44,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return;
     }
     await _run(() async {
-      await ref.read(sessionControllerProvider.notifier).updateProfile(
+      await ref
+          .read(sessionControllerProvider.notifier)
+          .updateProfile(
             displayName: changes.displayName,
             phone: changes.phone,
             clearPhone: changes.clearPhone,
@@ -59,8 +61,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     await _run(() async {
       setState(() => _restoring = true);
       try {
-        final RestoreReport report =
-            await ref.read(sessionControllerProvider.notifier).restoreFromServer();
+        final RestoreReport report = await ref
+            .read(sessionControllerProvider.notifier)
+            .restoreFromServer();
         if (mounted) {
           showMessage(context, describeRestore(report));
         }
@@ -76,7 +79,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final bool confirmed = await confirmAction(
       context,
       title: 'Sign out?',
-      message: 'Anything still waiting is sent first. Your matches stay saved on this phone '
+      message:
+          'Anything still waiting is sent first. Your matches stay saved on this phone '
           'and are here again when you sign back in.',
       confirmLabel: 'Sign out',
     );
@@ -150,9 +154,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
           const SectionHeader('Sync'),
-          SyncStatusTile(
-            onTap: isLocal ? null : () => unawaited(context.push(Routes.syncIssues)),
-          ),
+          SyncStatusTile(onTap: isLocal ? null : () => unawaited(context.push(Routes.syncIssues))),
           if (!isLocal) ...<Widget>[
             const SizedBox(height: AppSpacing.sm),
             Card(
@@ -178,10 +180,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               child: Column(
                 children: <Widget>[
                   _AboutRow(label: 'Version type', value: _environmentLabel(config.environment)),
-                  _AboutRow(
-                    label: 'This phone',
-                    value: policy.profile.label,
-                  ),
+                  _AboutRow(label: 'This phone', value: policy.profile.label),
                   _AboutRow(
                     label: 'Umpire assistant',
                     value: switch (engine.mode) {
@@ -189,6 +188,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       CvMode.simulated => 'Simulated (test build)',
                       CvMode.scoreOnly => 'Camera not used, scoring only',
                     },
+                  ),
+                  const ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text('Ball tracking data credits'),
+                    children: [
+                      SelectableText(
+                        'We trained the offline classifier on cropped and augmented images from '
+                        'Cricket Ball Detection by object-detection and Cricket_Ball v2 by '
+                        'cricketball-sqfmg on Roboflow. Both datasets use CC BY 4.0.\n\n'
+                        'https://universe.roboflow.com/object-detection/cricket-ball-detection\n\n'
+                        'https://universe.roboflow.com/cricketball-sqfmg/cricket_ball-coxn8/dataset/2\n\n'
+                        'https://creativecommons.org/licenses/by/4.0/\n\n'
+                        'Development detector for review uses a local conversion of the '
+                        'Skalya-23 cricket ball checkpoint with ONNX Runtime.\n'
+                        'https://github.com/Skalya-23/ai-fastbowling-analysis',
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -272,10 +288,7 @@ class _AccountCard extends StatelessWidget {
                     style: text.bodyMedium?.copyWith(color: AppColors.inkMuted),
                   ),
                   if (phone != null && phone.isNotEmpty)
-                    Text(
-                      phone,
-                      style: text.bodyMedium?.copyWith(color: AppColors.inkMuted),
-                    ),
+                    Text(phone, style: text.bodyMedium?.copyWith(color: AppColors.inkMuted)),
                 ],
               ),
             ),

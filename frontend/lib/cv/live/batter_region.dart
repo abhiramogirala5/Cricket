@@ -20,6 +20,7 @@ abstract final class BatterRegion {
     double heightFactor = 1.5,
     double bottomFactor = 0.8,
     double topFactor = 4.0,
+    bool allowLowTarget = false,
   }) {
     if (!wicket.isValid || uprightWidth <= 0 || uprightHeight <= 0) {
       return null;
@@ -31,9 +32,16 @@ abstract final class BatterRegion {
       return null;
     }
     final double centerX = box.centerX * uprightWidth;
-    final double halfWidth = math.max(halfWidthFactor * wicketWidth, heightFactor * wicketHeight);
-    final double top = box.top * uprightHeight - topFactor * wicketHeight;
-    final double bottom = box.bottom * uprightHeight + bottomFactor * wicketHeight;
+    // A few bricks may be only ankle-high. Reserve some room above them
+    // even when the marked area is tiny, without assuming a physical height.
+    final double margin = allowLowTarget ? uprightHeight * 0.45 : 0.0;
+    final double halfWidth = math.max(
+      margin * 0.4,
+      math.max(halfWidthFactor * wicketWidth, heightFactor * wicketHeight),
+    );
+    final double top = box.top * uprightHeight - math.max(margin, topFactor * wicketHeight);
+    final double bottom =
+        box.bottom * uprightHeight + math.max(margin * 0.2, bottomFactor * wicketHeight);
 
     int left = (centerX - halfWidth).floor();
     int right = (centerX + halfWidth).ceil();

@@ -130,6 +130,15 @@ final class HttpReplayApi implements ReplayApi {
     );
     final Object? upload = json['upload'];
     if (upload == null) {
+      final Object? replay = json['replay'];
+      if (replay is! Map || replay['id'] != id || replay['status'] != 'READY' ||
+          replay['size_bytes'] != sizeBytes || replay['match_id'] != matchId ||
+          (deliveryId != null && replay['delivery_id'] != deliveryId)) {
+        throw const ApiException(
+          code: 'INVALID_RESPONSE',
+          message: 'The server did not confirm the stored replay.',
+        );
+      }
       return const ReplayAnnouncement(alreadyStored: true);
     }
     final Map<String, Object?>? target = upload is Map ? asJsonMapOrNull(upload) : null;

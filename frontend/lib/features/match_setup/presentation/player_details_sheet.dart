@@ -24,6 +24,7 @@ Future<PlayerDetails?> showPlayerDetailsSheet(
   BuildContext context, {
   required String playerName,
   required PlayerDetails initial,
+  bool cameraOnly = false,
 }) {
   return showModalBottomSheet<PlayerDetails>(
     context: context,
@@ -31,13 +32,19 @@ Future<PlayerDetails?> showPlayerDetailsSheet(
     showDragHandle: true,
     builder: (BuildContext sheetContext) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
-      child: _PlayerDetailsSheet(playerName: playerName, initial: initial),
+      child: _PlayerDetailsSheet(playerName: playerName, initial: initial, cameraOnly: cameraOnly),
     ),
   );
 }
 
 class _PlayerDetailsSheet extends StatefulWidget {
-  const _PlayerDetailsSheet({required this.playerName, required this.initial});
+  const _PlayerDetailsSheet({
+    required this.playerName,
+    required this.initial,
+    required this.cameraOnly,
+  });
+
+  final bool cameraOnly;
 
   final String playerName;
   final PlayerDetails initial;
@@ -50,8 +57,9 @@ class _PlayerDetailsSheetState extends State<_PlayerDetailsSheet> {
   late bool _captain = widget.initial.isCaptain;
   late bool _keeper = widget.initial.isWicketkeeper;
   late BattingHand _hand = widget.initial.battingHand;
-  late final TextEditingController _height =
-      TextEditingController(text: widget.initial.heightCm?.toString() ?? '');
+  late final TextEditingController _height = TextEditingController(
+    text: widget.initial.heightCm?.toString() ?? '',
+  );
   String? _heightError;
 
   @override
@@ -69,7 +77,8 @@ class _PlayerDetailsSheetState extends State<_PlayerDetailsSheet> {
           height < MatchSetupLimits.minHeightCm ||
           height > MatchSetupLimits.maxHeightCm) {
         setState(() {
-          _heightError = 'Enter a height between ${MatchSetupLimits.minHeightCm} and '
+          _heightError =
+              'Enter a height between ${MatchSetupLimits.minHeightCm} and '
               '${MatchSetupLimits.maxHeightCm} cm.';
         });
         return;
@@ -105,19 +114,23 @@ class _PlayerDetailsSheetState extends State<_PlayerDetailsSheet> {
               style: text.titleLarge?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: AppSpacing.md),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Captain'),
-              value: _captain,
-              onChanged: (bool value) => setState(() => _captain = value),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Wicketkeeper'),
-              value: _keeper,
-              onChanged: (bool value) => setState(() => _keeper = value),
-            ),
-            const SizedBox(height: AppSpacing.sm),
+            if (widget.cameraOnly)
+              const Text('These settings apply to this batter while the scoring screen is open.')
+            else ...<Widget>[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Captain'),
+                value: _captain,
+                onChanged: (bool value) => setState(() => _captain = value),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Wicketkeeper'),
+                value: _keeper,
+                onChanged: (bool value) => setState(() => _keeper = value),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
             Text('Batting hand', style: text.titleSmall),
             const SizedBox(height: AppSpacing.sm),
             SegmentedButton<BattingHand>(
@@ -136,7 +149,9 @@ class _PlayerDetailsSheetState extends State<_PlayerDetailsSheet> {
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
                 labelText: 'Height in cm (optional)',
-                helperText: 'Helps the umpire assistant judge wides and height no-balls.',
+                helperMaxLines: 3,
+                helperText:
+                    'Enter standing height for line and height checks, especially with a chair or bricks.',
                 errorText: _heightError,
               ),
               onChanged: (_) {

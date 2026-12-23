@@ -23,10 +23,8 @@ final class DeliveryPipelineConfig extends Equatable {
 
   /// The settings used with the real camera.
   ///
-  /// [ballDiameterM] is the real size of the ball in use. The height of the ball at the batter is
-  /// good to about 0.3 m with one camera, so a height that close to a rule limit is never called
-  /// with confidence, and a ball that was first seen too far down the pitch is never called a
-  /// full toss.
+  /// [ballDiameterM] is the real size of the ball in use. The 0.30 m margin is provisional
+  /// and still needs field calibration. A track that started too late cannot establish a full toss.
   factory DeliveryPipelineConfig.live({double ballDiameterM = 0.072}) {
     return DeliveryPipelineConfig(
       ballDiameterM: ballDiameterM,

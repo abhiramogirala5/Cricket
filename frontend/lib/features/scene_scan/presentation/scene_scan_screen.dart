@@ -186,7 +186,7 @@ class _SceneScanScreenState extends ConsumerState<SceneScanScreen> {
   Widget _buildMarking(BuildContext context) {
     final AsyncValue<MatchBundle?> value = ref.watch(matchBundleProvider(widget.matchId));
     return Scaffold(
-      appBar: AppBar(title: const Text('Mark the stumps')),
+      appBar: AppBar(title: const Text('Mark the wicket')),
       body: AsyncBody<MatchBundle?>(
         value: value,
         onRetry: () => ref.invalidate(matchBundleProvider(widget.matchId)),

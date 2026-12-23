@@ -105,13 +105,12 @@ implementation intentionally differs, and why.
   Stored on the phone, uploaded in the background to Supabase Storage through signed URLs issued by the API (§1,
   API_CONTRACT §8).
 
-**Not real / not done:**
+**Measurement limits**
 
-- No ball-detection model, no wicket model, no audio (UltraEdge-style sound) analysis: edges use the visual change of
-  direction only.
-- *One camera, about 30 pictures a second.* A fast ball is seen only a few times; height is good to about 0.3 m and is
-  reported with that uncertainty. A call near a limit is *review recommended* or *inconclusive*, never a sure call. Dark or
-  low-contrast balls track poorly.
+- No trained ball or wicket detector is bundled. The Android microphone can provide a short level envelope
+  around suspected contact. Neither timing nor sound source classification has been validated on phones.
+- At about 30 frames per second a fast delivery may yield very few observations. The 0.30 m height
+  uncertainty setting is a tuning assumption. All live calls require human review.
 - *Ball speed is only as good as the ball's measured size.* A ball a few pixels wide has a size that jumps by a pixel from
   picture to picture, and that noise pulls the straight-line fit and makes the speed read low (in an exact-geometry test,
   a +/-20% jump in the measured size gave a speed about 15% low, with a "give or take" wide enough to cover the truth).
@@ -123,17 +122,13 @@ implementation intentionally differs, and why.
 - *Why LBW and edge are not decided automatically.* Seen from behind the bowler the stumps sit right behind the batter,
   so a ball that hits the pad in line with the stumps looks the same in the picture as a ball that hits the stumps; only
   depth tells them apart, and a ball a few pixels wide does not reliably give depth to within the metre or so that separates them (a 10% jump in its measured size is about a metre at 12 m).
-  A touch of the bat's edge sends the ball mostly along the line of sight, which hardly moves it in the picture. With
-  sound dropped (street noise), the app flags a sudden change of path and leaves the call to the umpire with the replay.
-- *Short pitches and the edge / LBW gate.* Edge and LBW are only worked out when the path shows a sudden change near the
-  batter (`contactMinSpeedChange`, a number chosen on the simulated camera). From behind the bowler a ball that hits the pad
-  mostly moves along the line of sight, which is very little movement in the picture, so such a contact may not pass the
-  gate and no LBW is produced; a sideways kick (an edge) is far easier to see. The gate is deliberately strict: loosening it
-  without real footage would produce an LBW suggestion for deliveries that never touched the pad. When the gate is not
-  passed, the analysis says so in its notes, so the absence of a suggestion is never read as "not out".
+  A touch of the bat's edge sends the ball mostly along the line of sight, which hardly moves it in the picture. Street noise makes synchronized audio evidence ambiguous.
+- *Short pitches and missing tracks.* A sharp sound without a visual deflection may prompt edge review.
+  A track ending near the batter cannot by itself establish pad impact. The camera-plane projection is
+  a review aid. The other views are illustrations. See [field validation](FIELD_VALIDATION.md).
 - *Android only* for the live camera in this version (iOS is untested). Other platforms run as a plain scorer.
-- *Not implemented:* front-foot no-ball detection and the "bouncers per over" rule (the rule is stored and synced, the
-  assistant does not use it).
+- Front-foot no-ball detection is unavailable. The shoulder-height bouncer limit uses the current over's
+  saved decisions and scorer corrections. Manual scoring remains available.
 - The methods were checked on synthetic scenes (and a line-by-line Python port of the tracker), **not** on real match
   footage; thresholds will need tuning on a real phone.
 - Patent note: some commercial ball-tracking systems are patented (for example US 2023/0146189). Get legal advice before a

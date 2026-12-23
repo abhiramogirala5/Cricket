@@ -19,14 +19,13 @@ DeliveryDecision decision(
   String result,
   double confidence,
   DecisionStatus status,
-) =>
-    DeliveryDecision(
-      type: type,
-      automatedResult: result,
-      confidence: confidence,
-      status: status,
-      summary: 'summary',
-    );
+) => DeliveryDecision(
+  type: type,
+  automatedResult: result,
+  confidence: confidence,
+  status: status,
+  summary: 'summary',
+);
 
 DeliveryAnalysis analysisOf({
   List<DeliveryDecision> decisions = const <DeliveryDecision>[],
@@ -35,18 +34,17 @@ DeliveryAnalysis analysisOf({
   double samplingFps = 24.4,
   double trackingConfidence = 0.9,
   double poseConfidence = 0.8,
-}) =>
-    DeliveryAnalysis(
-      trajectory: trajectory,
-      trackingConfidence: trackingConfidence,
-      poseConfidence: poseConfidence,
-      decisions: decisions,
-      modelVersion: 'mock-ball-1.0+mock-pose-1.0',
-      isMock: true,
-      samplingFps: samplingFps,
-      framesProcessed: 40,
-      speed: speed,
-    );
+}) => DeliveryAnalysis(
+  trajectory: trajectory,
+  trackingConfidence: trackingConfidence,
+  poseConfidence: poseConfidence,
+  decisions: decisions,
+  modelVersion: 'mock-ball-1.0+mock-pose-1.0',
+  isMock: true,
+  samplingFps: samplingFps,
+  framesProcessed: 40,
+  speed: speed,
+);
 
 const DeliveryDraft plainBall = DeliveryDraft(bowlerId: 'bowler', strikerId: 'striker');
 
@@ -61,8 +59,7 @@ void main() {
     );
 
     test('review aids stay off unless the build switches them on', () {
-      final UmpiringRuleConfig rules =
-          umpiringRulesFor(const MatchRules(matchId: 'm'), reviewsOff);
+      final UmpiringRuleConfig rules = umpiringRulesFor(const MatchRules(matchId: 'm'), reviewsOff);
 
       expect(rules.wideEnabled, isTrue);
       expect(rules.noBallEnabled, isTrue);
@@ -118,7 +115,10 @@ void main() {
     final Player saved = samplePlayer.copyWith(declaredHeightCm: 180);
 
     test('the match entry wins over the saved player', () {
-      expect(batsmanHeightMetres(matchPlayer: sampleMatchPlayer, player: saved), closeTo(1.70, 1e-9));
+      expect(
+        batsmanHeightMetres(matchPlayer: sampleMatchPlayer, player: saved),
+        closeTo(1.70, 1e-9),
+      );
     });
 
     test('the saved player is used when the match entry has no height', () {
@@ -137,8 +137,9 @@ void main() {
     final DevicePolicy high = DevicePolicy.forProfile(DeviceProfile.high);
 
     test('a found wicket becomes a scan and an active wicket detection', () async {
-      final SceneScanOutcome outcome =
-          await SimulatedCvEngine(framePacing: false).scanScene(policy: high);
+      final SceneScanOutcome outcome = await SimulatedCvEngine(
+        framePacing: false,
+      ).scanScene(policy: high);
 
       final ScanRecords records = scanRecordsFrom(
         matchId: 'match-1',
@@ -172,9 +173,9 @@ void main() {
     });
 
     test('a scan that found nothing stores only the scan', () async {
-      final SceneScanOutcome outcome = await (SimulatedCvEngine(framePacing: false)
-            ..configure(wicketKind: MockWicketKind.none))
-          .scanScene(policy: high);
+      final SceneScanOutcome outcome = await (SimulatedCvEngine(
+        framePacing: false,
+      )..configure(wicketKind: MockWicketKind.none)).scanScene(policy: high);
 
       final ScanRecords records = scanRecordsFrom(
         matchId: 'match-1',
@@ -191,8 +192,9 @@ void main() {
     });
 
     test('a stored wicket turns back into a target for the pipeline', () async {
-      final SceneScanOutcome outcome =
-          await SimulatedCvEngine(framePacing: false).scanScene(policy: high);
+      final SceneScanOutcome outcome = await SimulatedCvEngine(
+        framePacing: false,
+      ).scanScene(policy: high);
       final WicketDetection wicket = scanRecordsFrom(
         matchId: 'match-1',
         outcome: outcome,
@@ -246,6 +248,35 @@ void main() {
     });
   });
 
+  test('manual bouncer flag survives without tracking and can correct an uncertain call', () {
+    final manual = withBouncerChoice([], plainBall, true).single;
+    expect(manual.source, DecisionSource.manual);
+    expect(manual.finalResult, 'LEGAL');
+    expect(manual.evidence?['umpire_bouncer'], isTrue);
+    const uncertain = DecisionInput(
+      type: DeliveryDecisionType.noBallHeight,
+      status: DecisionStatus.inconclusive,
+      source: DecisionSource.aiAssist,
+      evidence: {'bounced': true, 'ball_height_m': 1.6, 'shoulder_m': 1.3},
+    );
+    DecisionRecord stored(DecisionInput input) => DecisionRecord(
+      id: 'test',
+      deliveryId: 'd',
+      decisionType: input.type,
+      decisionStatus: input.status,
+      decisionSource: input.source,
+      evidence: input.evidence,
+      createdAt: DateTime.utc(2026),
+    );
+    expect(countsAsBouncer(stored(uncertain)), isFalse);
+    expect(countsAsBouncer(stored(manual)), isTrue);
+    for (final choice in [true, false]) {
+      final picked = withBouncerChoice([uncertain], plainBall, choice).single;
+      expect(countsAsBouncer(stored(picked)), choice);
+      expect(picked.evidence?['ball_height_m'], 1.6);
+    }
+  });
+
   group('decisionInputsFor', () {
     final DeliveryAnalysis analysis = analysisOf(
       decisions: <DeliveryDecision>[
@@ -259,12 +290,7 @@ void main() {
     test('agreement keeps the suggestion as assistant output', () {
       final List<DecisionInput> inputs = decisionInputsFor(
         analysis,
-        const DeliveryDraft(
-          bowlerId: 'bowler',
-          strikerId: 'striker',
-          isWide: true,
-          runsExtras: 1,
-        ),
+        const DeliveryDraft(bowlerId: 'bowler', strikerId: 'striker', isWide: true, runsExtras: 1),
       );
 
       final DecisionInput wide = inputs[0];
@@ -361,7 +387,10 @@ void main() {
       ];
       expect(trajectoryInputFor(analysisOf(trajectory: one, samplingFps: 0))!.samplingFps, 1);
       expect(trajectoryInputFor(analysisOf(trajectory: one, samplingFps: 1000))!.samplingFps, 240);
-      expect(trajectoryInputFor(analysisOf(trajectory: one, samplingFps: double.nan))!.samplingFps, 1);
+      expect(
+        trajectoryInputFor(analysisOf(trajectory: one, samplingFps: double.nan))!.samplingFps,
+        1,
+      );
     });
   });
 

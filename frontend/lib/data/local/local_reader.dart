@@ -217,13 +217,15 @@ class LocalReader {
       return null;
     }
     final List<MatchPlayer> matchPlayers = await this.matchPlayers(matchId);
-    final Map<String, Player> players = <String, Player>{};
-    for (final MatchPlayer mp in matchPlayers) {
-      final Player? found = await player(mp.playerId);
-      if (found != null) {
-        players[found.id] = found;
-      }
-    }
+    final List<Player> roster = _decode<Player>(
+      await executor.rawQuery(
+        'SELECT p.doc FROM match_players mp JOIN players p ON p.id = mp.player_id '
+        'WHERE mp.match_id = ?',
+        <Object?>[matchId],
+      ),
+      Player.fromJson,
+    );
+    final Map<String, Player> players = <String, Player>{for (final Player p in roster) p.id: p};
     final List<Innings> innings = await inningsOf(matchId);
     final Map<String, List<Delivery>> deliveriesByInnings = <String, List<Delivery>>{};
     for (final Innings item in innings) {

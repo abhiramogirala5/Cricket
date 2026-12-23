@@ -93,13 +93,13 @@ final class ReplayVerdict extends Equatable {
   final String summary;
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'type': typeWire,
-        'label': label,
-        'result': result,
-        'status': statusWire,
-        'confidence': confidence,
-        'summary': summary,
-      };
+    'type': typeWire,
+    'label': label,
+    'result': result,
+    'status': statusWire,
+    'confidence': confidence,
+    'summary': summary,
+  };
 
   @override
   List<Object?> get props => <Object?>[typeWire, label, result, statusWire, confidence, summary];
@@ -136,6 +136,7 @@ final class ReplayMeta extends Equatable {
   /// Builds the metadata from what the pipeline worked out.
   factory ReplayMeta.fromAnalysis({
     required DeliveryAnalysis analysis,
+    String? setupNote,
     required BallKind ballKind,
     required double aspectRatio,
     required double batterHeightM,
@@ -179,7 +180,11 @@ final class ReplayMeta extends Equatable {
       arrivalMs: analysis.arrivalMs,
       bounceMs: analysis.bounceMs,
       bounced: analysis.bounced,
-      contactMs: analysis.contactMs,
+      // The replay draws a visual deflection at this marker. An isolated
+      // microphone spike belongs only on the sound chart.
+      contactMs: analysis.decisions.any((d) => d.evidence['sound_only'] == true)
+          ? null
+          : analysis.contactMs,
       ballHeightM: analysis.ballHeightM,
       ballLateralM: analysis.ballLateralM,
       heightUncertaintyM: heightUncertaintyM,
@@ -187,7 +192,7 @@ final class ReplayMeta extends Equatable {
       trackQuality: analysis.trackingConfidence,
       waistRatio: waistRatio,
       shoulderRatio: shoulderRatio,
-      notes: analysis.notes,
+      notes: [if (setupNote != null) setupNote, ...analysis.notes],
     );
   }
 
@@ -206,13 +211,15 @@ final class ReplayMeta extends Equatable {
       aspectRatio: readDouble(json, 'aspect_ratio'),
       batterHeightM: readDouble(json, 'batter_height_m'),
       track: <ReplayBallPoint>[
-        for (final Object? item in asObjectList(json['track'])) ReplayBallPoint.fromList(asObjectList(item)),
+        for (final Object? item in asObjectList(json['track']))
+          ReplayBallPoint.fromList(asObjectList(item)),
       ],
       poses: <PoseSample>[
         for (final Object? item in asObjectList(json['poses'])) _poseFromList(asObjectList(item)),
       ],
       verdicts: <ReplayVerdict>[
-        for (final Object? item in asObjectList(json['verdicts'])) ReplayVerdict.fromJson(asStringMap(item)),
+        for (final Object? item in asObjectList(json['verdicts']))
+          ReplayVerdict.fromJson(asStringMap(item)),
       ],
       wicket: wicketRaw == null ? null : Polygon.fromJson(asObjectList(wicketRaw)),
       plane: planeRaw == null ? null : _planeFromJson(asStringMap(planeRaw)),
@@ -290,63 +297,62 @@ final class ReplayMeta extends Equatable {
   final List<String> notes;
 
   /// First and last time of the ball track, or null for an empty track.
-  ({int start, int end})? get trackSpan => track.isEmpty
-      ? null
-      : (start: track.first.timestampMs, end: track.last.timestampMs);
+  ({int start, int end})? get trackSpan =>
+      track.isEmpty ? null : (start: track.first.timestampMs, end: track.last.timestampMs);
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'version': formatVersion,
-        'ball_kind': ballKind,
-        'aspect_ratio': aspectRatio,
-        'batter_height_m': batterHeightM,
-        'track': <List<num>>[for (final ReplayBallPoint p in track) p.toList()],
-        'poses': <List<num>>[
-          for (final PoseSample p in poses)
-            <num>[p.timestampMs, p.centerX, p.groundY, p.topY, p.confidence],
-        ],
-        'verdicts': <Map<String, Object?>>[for (final ReplayVerdict v in verdicts) v.toJson()],
-        if (wicket != null)
-          'wicket': <Map<String, double>>[
-            for (final Point2D v in wicket!.vertices) <String, double>{'x': v.x, 'y': v.y},
-          ],
-        if (plane != null) 'plane': plane!.toJson(),
-        if (arrivalMs != null) 'arrival_ms': arrivalMs,
-        if (bounceMs != null) 'bounce_ms': bounceMs,
-        if (bounced != null) 'bounced': bounced,
-        if (contactMs != null) 'contact_ms': contactMs,
-        if (ballHeightM != null) 'ball_height_m': ballHeightM,
-        if (ballLateralM != null) 'ball_lateral_m': ballLateralM,
-        if (heightUncertaintyM != null) 'height_uncertainty_m': heightUncertaintyM,
-        if (speedKmph != null) 'speed_kmph': speedKmph,
-        'track_quality': trackQuality,
-        'waist_ratio': waistRatio,
-        'shoulder_ratio': shoulderRatio,
-        'notes': notes,
-      };
+    'version': formatVersion,
+    'ball_kind': ballKind,
+    'aspect_ratio': aspectRatio,
+    'batter_height_m': batterHeightM,
+    'track': <List<num>>[for (final ReplayBallPoint p in track) p.toList()],
+    'poses': <List<num>>[
+      for (final PoseSample p in poses)
+        <num>[p.timestampMs, p.centerX, p.groundY, p.topY, p.confidence],
+    ],
+    'verdicts': <Map<String, Object?>>[for (final ReplayVerdict v in verdicts) v.toJson()],
+    if (wicket != null)
+      'wicket': <Map<String, double>>[
+        for (final Point2D v in wicket!.vertices) <String, double>{'x': v.x, 'y': v.y},
+      ],
+    if (plane != null) 'plane': plane!.toJson(),
+    if (arrivalMs != null) 'arrival_ms': arrivalMs,
+    if (bounceMs != null) 'bounce_ms': bounceMs,
+    if (bounced != null) 'bounced': bounced,
+    if (contactMs != null) 'contact_ms': contactMs,
+    if (ballHeightM != null) 'ball_height_m': ballHeightM,
+    if (ballLateralM != null) 'ball_lateral_m': ballLateralM,
+    if (heightUncertaintyM != null) 'height_uncertainty_m': heightUncertaintyM,
+    if (speedKmph != null) 'speed_kmph': speedKmph,
+    'track_quality': trackQuality,
+    'waist_ratio': waistRatio,
+    'shoulder_ratio': shoulderRatio,
+    'notes': notes,
+  };
 
   @override
   List<Object?> get props => <Object?>[
-        ballKind,
-        aspectRatio,
-        batterHeightM,
-        track,
-        poses,
-        verdicts,
-        wicket,
-        plane,
-        arrivalMs,
-        bounceMs,
-        bounced,
-        contactMs,
-        ballHeightM,
-        ballLateralM,
-        heightUncertaintyM,
-        speedKmph,
-        trackQuality,
-        waistRatio,
-        shoulderRatio,
-        notes,
-      ];
+    ballKind,
+    aspectRatio,
+    batterHeightM,
+    track,
+    poses,
+    verdicts,
+    wicket,
+    plane,
+    arrivalMs,
+    bounceMs,
+    bounced,
+    contactMs,
+    ballHeightM,
+    ballLateralM,
+    heightUncertaintyM,
+    speedKmph,
+    trackQuality,
+    waistRatio,
+    shoulderRatio,
+    notes,
+  ];
 }
 
 String _readString(Map<String, Object?> json, String key) {

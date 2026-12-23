@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val releaseKeys = rootProject.file("key.properties")
+val credentials = Properties()
+if (releaseKeys.isFile) {
+    releaseKeys.inputStream().use { credentials.load(it) }
 }
 
 android {
@@ -25,11 +33,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (releaseKeys.isFile) {
+            create("release") {
+                storeFile = rootProject.file(credentials.getProperty("storeFile"))
+                storePassword = credentials.getProperty("storePassword")
+                keyAlias = credentials.getProperty("keyAlias")
+                keyPassword = credentials.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without private credentials the release stays unsigned.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }
@@ -42,4 +60,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Local model experiments stay out of release and profile builds.
+dependencies {
+    debugImplementation("com.google.mediapipe:tasks-vision:0.10.29")
+    debugImplementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }

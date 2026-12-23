@@ -47,16 +47,16 @@ final class WideAssessment extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        result,
-        confidence,
-        distanceM,
-        reachM,
-        ballLateralM,
-        batsmanMovedTowardBall,
-        wicketConfidence,
-        trajectoryConfidence,
-        wideSide,
-      ];
+    result,
+    confidence,
+    distanceM,
+    reachM,
+    ballLateralM,
+    batsmanMovedTowardBall,
+    wicketConfidence,
+    trajectoryConfidence,
+    wideSide,
+  ];
 }
 
 /// A height no-ball check with the numbers behind it.
@@ -83,15 +83,15 @@ final class HeightNoBallAssessment extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        result,
-        confidence,
-        ballHeightM,
-        batsmanHeightM,
-        bounced,
-        waistM,
-        shoulderM,
-        bouncerLimitExceeded,
-      ];
+    result,
+    confidence,
+    ballHeightM,
+    batsmanHeightM,
+    bounced,
+    waistM,
+    shoulderM,
+    bouncerLimitExceeded,
+  ];
 }
 
 /// Runs [UmpiringRules.classifyWide] and adds a confidence that shrinks near the limit.
@@ -131,9 +131,9 @@ WideAssessment assessWide({
   final double reach = geom.reachM;
   final double lateral = ballAtBatsmanPlane.x - batsmanCenter.x;
   final double distance = geom.distanceM;
-  final double base = clamp01(wicketConfidence < trajectoryConfidence
-      ? wicketConfidence
-      : trajectoryConfidence);
+  final double base = clamp01(
+    wicketConfidence < trajectoryConfidence ? wicketConfidence : trajectoryConfidence,
+  );
 
   double confidence;
   switch (result) {
@@ -144,8 +144,7 @@ WideAssessment assessWide({
     case WideResult.wide:
     case WideResult.notWide:
       // Close to the limit is hard to call: the confidence falls to half of the base.
-      final double margin =
-          reach <= 0 ? 0 : clamp01((distance - reach).abs() / (reach * 0.5));
+      final double margin = reach <= 0 ? 0 : clamp01((distance - reach).abs() / (reach * 0.5));
       confidence = base * (0.5 + 0.5 * margin);
   }
 
@@ -185,7 +184,8 @@ HeightNoBallAssessment assessHeightNoBall({
   );
   final double waist = batsmanHeightM * rules.waistHeightRatio;
   final double shoulder = batsmanHeightM * rules.shoulderHeightRatio;
-  final bool overBouncerLimit = bounced &&
+  final bool overBouncerLimit =
+      bounced &&
       rules.maxBouncersPerOver != null &&
       bouncersBowledThisOver >= rules.maxBouncersPerOver! &&
       ballHeightM > shoulder;
@@ -193,7 +193,11 @@ HeightNoBallAssessment assessHeightNoBall({
   // Distance from the nearest limit that could have changed the answer.
   final List<double> limits = <double>[
     if (!bounced && rules.fullTossAboveWaistIsNoBall) waist,
-    if (bounced && (rules.bouncedAboveShoulderIsNoBall || (rules.maxBouncersPerOver != null && bouncersBowledThisOver >= rules.maxBouncersPerOver!))) shoulder,
+    if (bounced &&
+        (rules.bouncedAboveShoulderIsNoBall ||
+            (rules.maxBouncersPerOver != null &&
+                bouncersBowledThisOver >= rules.maxBouncersPerOver!)))
+      shoulder,
     if (rules.aboveHeadIsNoBall) batsmanHeightM,
   ];
   double margin = 1;
@@ -205,7 +209,9 @@ HeightNoBallAssessment assessHeightNoBall({
         nearest = gap;
       }
     }
-    final double scale = uncertaintyM != null && uncertaintyM > 0 ? uncertaintyM : batsmanHeightM * 0.10;
+    final double scale = uncertaintyM != null && uncertaintyM > 0
+        ? uncertaintyM
+        : batsmanHeightM * 0.10;
     margin = clamp01(nearest / scale);
   }
   final double confidence = clamp01(measurementConfidence) * (0.5 + 0.5 * margin);
@@ -259,12 +265,14 @@ abstract final class DecisionFactory {
         : (a.wideSide == 'OFF_SIDE' ? ' on the off side' : '');
     final String summary;
     if (a.result == WideResult.wide) {
-      summary = 'Wide$sideTag: the ball passed ${_metres(a.distanceM)} m from the line '
+      summary =
+          'Wide$sideTag: the ball passed ${_metres(a.distanceM)} m from the line '
           '(limit ${_metres(a.reachM)} m).';
     } else if (a.batsmanMovedTowardBall) {
       summary = 'Not a wide: the batter moved towards the ball.';
     } else {
-      summary = 'Not a wide: the ball was within the batter\'s reach '
+      summary =
+          'Not a wide: the ball was within the batter\'s reach '
           '(${_metres(a.distanceM)} m of ${_metres(a.reachM)} m).';
     }
     return DeliveryDecision(
@@ -278,14 +286,21 @@ abstract final class DecisionFactory {
   }
 
   static DeliveryDecision heightNoBall(HeightNoBallAssessment a) {
-    final String summary = a.result == HeightNoBallResult.noBall
-        ? (a.bouncerLimitExceeded
-            ? 'No-ball (bouncer limit): the ball rose to ${_metres(a.ballHeightM)} m '
-                'above the shoulder (${_metres(a.shoulderM)} m).'
-            : 'No-ball: the ball was about ${_metres(a.ballHeightM)} m high '
-                '(${a.bounced ? 'after a bounce' : 'a full toss'}, waist is ${_metres(a.waistM)} m).')
-        : 'Legal height: about ${_metres(a.ballHeightM)} m '
-            '(${a.bounced ? 'after a bounce' : 'a full toss'}).';
+    final String measured = '${_metres(a.ballHeightM)} m';
+    final String summary;
+    if (a.bouncerLimitExceeded) {
+      summary =
+          'No-ball suggested. Bouncer limit reached. Height $measured, shoulder ${_metres(a.shoulderM)} m.';
+    } else if (a.result == HeightNoBallResult.noBall) {
+      summary = a.bounced
+          ? 'High bounce at $measured. Shoulder ${_metres(a.shoulderM)} m, head ${_metres(a.batsmanHeightM)} m.'
+          : 'High full toss at $measured. Waist ${_metres(a.waistM)} m.';
+    } else if (a.bounced && a.ballHeightM > a.shoulderM) {
+      summary = 'Shoulder-high bouncer at $measured. Check the over limit.';
+    } else {
+      summary =
+          'Within the height limit at $measured ${a.bounced ? 'after a bounce' : 'on a full toss'}.';
+    }
     return DeliveryDecision(
       type: DeliveryDecisionType.noBallHeight,
       automatedResult: a.result.wire,
@@ -295,6 +310,7 @@ abstract final class DecisionFactory {
         'ball_height_m': a.ballHeightM,
         'batsman_height_m': a.batsmanHeightM,
         'bounced': a.bounced,
+        'above_shoulder': a.bounced && a.ballHeightM > a.shoulderM,
         'waist_m': a.waistM,
         'shoulder_m': a.shoulderM,
         if (a.bouncerLimitExceeded) 'bouncer_limit_exceeded': true,
@@ -312,13 +328,13 @@ abstract final class DecisionFactory {
         summary = 'Edge: not sure. ${a.reason ?? 'Not enough clear information.'}';
       case EdgeResult.reviewRecommended:
         status = DecisionStatus.reviewRecommended;
-        summary = 'Edge: mixed evidence. Please review the replay and listen to the sound.';
+        summary = 'Mixed evidence. Check the replay and the available sound levels.';
       case EdgeResult.edgeLikely:
         status = DeliveryDecision.statusFor(DeliveryDecisionType.edge, a.confidence);
-        summary = 'Edge: the ball changed direction near the bat. Please review before you decide.';
+        summary = 'Possible edge. Check for bat, pad or ground contact on replay.';
       case EdgeResult.noEdgeEvidence:
         status = DeliveryDecision.statusFor(DeliveryDecisionType.edge, a.confidence);
-        summary = 'Edge: no sign of the ball touching the bat.';
+        summary = 'No clear edge signal. A faint touch is still possible.';
     }
     return DeliveryDecision(
       type: DeliveryDecisionType.edge,
@@ -354,7 +370,7 @@ abstract final class DecisionFactory {
       case LbwResult.likelyMissing:
         status = DeliveryDecision.statusFor(DeliveryDecisionType.lbw, a.confidence);
         summary = a.pitchedOutsideLeg == true
-            ? 'LBW: pitched outside leg stump (not out).'
+            ? 'Possible pitch outside leg. Check the angle on replay.'
             : 'LBW: the ball looks like it was missing the wicket. Please review.';
     }
     return DeliveryDecision(
@@ -406,12 +422,12 @@ abstract final class DecisionFactory {
   }
 
   static Map<String, Object?> _wideEvidence(WideAssessment a) => <String, Object?>{
-        'distance_m': a.distanceM,
-        'reach_m': a.reachM,
-        'ball_lateral_m': a.ballLateralM,
-        'wide_side': a.wideSide,
-        'batsman_moved_toward_ball': a.batsmanMovedTowardBall,
-        'wicket_confidence': a.wicketConfidence,
-        'trajectory_confidence': a.trajectoryConfidence,
-      };
+    'distance_m': a.distanceM,
+    'reach_m': a.reachM,
+    'ball_lateral_m': a.ballLateralM,
+    'wide_side': a.wideSide,
+    'batsman_moved_toward_ball': a.batsmanMovedTowardBall,
+    'wicket_confidence': a.wicketConfidence,
+    'trajectory_confidence': a.trajectoryConfidence,
+  };
 }

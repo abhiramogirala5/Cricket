@@ -17,6 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    private var players: AutoCloseable? = null
+    private val ballChannel by lazy { BallChannel(assets) }
+    private val clipReview by lazy { ClipReview(this) }
+    private val pitchSensors by lazy { PitchSensors(this) }
+
     companion object {
         private const val MIC_CONTROL_CHANNEL = "com.gullyumpire.gully_umpire/mic_control"
         private const val MIC_STREAM_CHANNEL = "com.gullyumpire.gully_umpire/mic_stream"
@@ -33,6 +38,23 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // The optional detector only ships in local debug builds.
+        val handler = runCatching {
+            Class.forName("com.gullyumpire.gully_umpire.PlayerPoses")
+                .getConstructor(android.content.Context::class.java)
+                .newInstance(applicationContext) as MethodChannel.MethodCallHandler
+        }.getOrNull()
+        if (handler != null) {
+            players = handler as AutoCloseable
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.gullyumpire.gully_umpire/poses")
+                .setMethodCallHandler(handler)
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.gullyumpire.gully_umpire/ball")
+            .setMethodCallHandler(ballChannel)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.gullyumpire.gully_umpire/review")
+            .setMethodCallHandler(clipReview)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.gullyumpire.gully_umpire/pitch")
+            .setStreamHandler(pitchSensors)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MIC_CONTROL_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -168,8 +190,19 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Deprecated("Required for the document picker on FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (!clipReview.handle(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun onDestroy() {
+        players?.close()
+        ballChannel.close()
+        clipReview.close()
         stopAudioCapture()
+        pitchSensors.stop()
         super.onDestroy()
     }
 }

@@ -106,14 +106,25 @@ void main() {
     });
 
     test('an answer without an upload address means the server already has the file', () async {
-      server.onRequest = (RequestOptions options) async =>
-          jsonReply(200, <String, Object?>{'id': 'r1', 'upload': null});
+      server.onRequest = (RequestOptions options) async => jsonReply(200, <String, Object?>{
+            'replay': <String, Object?>{
+              'id': 'r1', 'match_id': 'match-1', 'status': 'READY', 'size_bytes': 10,
+            },
+            'upload': null,
+          });
 
       final ReplayAnnouncement result =
           await api.announce(id: 'r1', matchId: 'match-1', sizeBytes: 10);
 
       expect(result.alreadyStored, isTrue);
       expect(result.upload, isNull);
+    });
+
+    test('a missing upload link alone does not prove the file is stored', () async {
+      await expectLater(
+        api.announce(id: 'r1', matchId: 'match-1', sizeBytes: 10),
+        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'INVALID_RESPONSE')),
+      );
     });
 
     test('an unusable upload address is an error', () async {

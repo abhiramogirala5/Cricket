@@ -27,6 +27,7 @@ void main() {
       store: store,
       api: api,
       connectivity: connectivity,
+      clock: clock,
       batchSize: batchSize,
       kickDelay: kickDelay ?? const Duration(milliseconds: 10),
       pollInterval: pollInterval ?? const Duration(hours: 1),
@@ -114,7 +115,7 @@ void main() {
 
       expect(await uploader.uploadPending(), 1);
 
-      expect(api.calls, <String>['announce:r1', 'complete:r1']);
+      expect(api.calls, <String>['announce:r1']);
       expect((await recordOf('r1')).isUploaded, isTrue);
     });
 
@@ -261,6 +262,7 @@ void main() {
         code: 'RATE_LIMITED',
         message: 'Slow down.',
         statusCode: 429,
+        retryAfter: Duration(minutes: 2),
       );
       await add('r1');
       await add('r2');
@@ -269,6 +271,12 @@ void main() {
 
       expect(api.calls, <String>['announce:r1']);
       expect((await recordOf('r1')).attempts, 0);
+      api.announceError = null;
+      clock.advance(const Duration(seconds: 119));
+      expect(await uploader.uploadPending(), 0);
+      expect(api.calls, hasLength(1));
+      clock.advance(const Duration(seconds: 1));
+      expect(await uploader.uploadPending(), 2);
     });
 
     test('an unexpected error counts as an attempt and the run goes on', () async {

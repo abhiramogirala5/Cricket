@@ -55,7 +55,8 @@ cd frontend && make check        # flutter analyze, flutter test
 
 ## What to know before relying on it
 
-* The umpire assistant is **not** backed by trained models yet. Development builds can show a clearly labelled simulation;
-  all other builds are score-only and never invent a call. Details and limits: [`docs/SPEC_ADAPTATIONS.md`](docs/SPEC_ADAPTATIONS.md).
+* On supported Android devices the camera can assist with reviews. The scorer makes every call.
+  Real-match accuracy is unmeasured. See [field validation and release checks](docs/FIELD_VALIDATION.md).
+* Re-enter the measured phone-to-batter distance after upgrading. Older builds saved guessed and entered distances together.
 * The backend's rate limiter is in-process, so a multi-instance deployment needs a shared limiter in front.
 * See [`docs/SPEC_ADAPTATIONS.md`](docs/SPEC_ADAPTATIONS.md) §6 for the full list of known limitations.

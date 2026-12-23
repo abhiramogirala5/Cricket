@@ -50,7 +50,13 @@ final class RestoreService {
   final RemoteReadApi _api;
   final AppClock _clock;
 
-  Future<RestoreReport> restoreMissing() async {
+  Future<RestoreReport>? _running;
+
+  /// Startup and a manual restore can overlap on the same phone.
+  Future<RestoreReport> restoreMissing() =>
+      _running ??= _restore().whenComplete(() => _running = null);
+
+  Future<RestoreReport> _restore() async {
     final Set<String> deleting = await _store.matchesPendingDeletion();
 
     final List<Team> remoteTeams = await _api.teams();
@@ -75,7 +81,7 @@ final class RestoreService {
 
     final List<String> remoteMatchIds = await _api.matchIds();
     final Set<String> localMatchIds = await _store.matchIds();
-    final List<String> missing = remoteMatchIds
+    final List<String> missing = remoteMatchIds.toSet()
         .where((String id) => !localMatchIds.contains(id) && !deleting.contains(id))
         .toList(growable: false);
 

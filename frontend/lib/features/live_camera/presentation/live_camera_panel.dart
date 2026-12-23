@@ -8,15 +8,13 @@ import 'package:gully_umpire/core/di/live_providers.dart';
 import 'package:gully_umpire/core/widgets/message_banner.dart';
 import 'package:gully_umpire/core/widgets/status_chip.dart';
 import 'package:gully_umpire/cv/geometry/polygon.dart';
+import 'package:gully_umpire/cv/geometry/point2d.dart';
 import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/cv/live/live_session.dart';
 import 'package:gully_umpire/cv/live/live_tracker.dart';
 import 'package:gully_umpire/cv/live/umpire_camera_controller.dart';
 import 'package:gully_umpire/cv/live/zoom_advice.dart';
-import 'package:gully_umpire/cv/util/length_units.dart';
 import 'package:gully_umpire/data/settings/live_settings.dart';
-import 'package:gully_umpire/domain/decisions/wicket_family.dart';
-import 'package:gully_umpire/features/live_camera/camera_distance.dart';
 import 'package:gully_umpire/features/live_camera/live_camera_labels.dart';
 import 'package:gully_umpire/features/live_camera/presentation/camera_preview_box.dart';
 import 'package:gully_umpire/features/live_camera/presentation/live_overlay_painter.dart';
@@ -30,12 +28,16 @@ class LiveCameraPanel extends ConsumerStatefulWidget {
   const LiveCameraPanel({
     super.key,
     required this.matchId,
+    this.awaitingScore = false,
+    this.reviewOpen = false,
     required this.inputs,
     required this.onDelivery,
     required this.onMarkStumps,
   });
 
   final String matchId;
+  final bool awaitingScore;
+  final bool reviewOpen;
 
   /// The match facts the tracker works with. When they change the tracker is told at once.
   final LiveInputs inputs;
@@ -51,7 +53,11 @@ class LiveCameraPanel extends ConsumerStatefulWidget {
   ConsumerState<LiveCameraPanel> createState() => _LiveCameraPanelState();
 }
 
-class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsBindingObserver {
+class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel>
+    with WidgetsBindingObserver, AutomaticKeepAliveClientMixin<LiveCameraPanel> {
+  @override
+  bool get wantKeepAlive => true;
+
   late final UmpireCameraController _controller;
   StreamSubscription<LiveDeliveryResult>? _resultSub;
   bool _expanded = true;
@@ -61,6 +67,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
   bool _deliveryArmed = false;
   int _armedRemainingSeconds = 0;
   Timer? _countdownTimer;
+  Timer? _recentRequest;
   int _deliveryTimeoutSeconds = LiveSettings.defaultDeliveryTimeoutSeconds;
 
   bool _continuousMode = false;
@@ -69,16 +76,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
   Timer? _rearmTimer;
 
   LiveInputs _effectiveInputs({required bool trackDeliveries}) {
-    LiveInputs effective = widget.inputs.copyWith(trackDeliveries: trackDeliveries);
-    if (effective.cameraToBatterM == null && effective.wicket != null && effective.wicket!.isValid) {
-      final double autoFeet = estimateDistanceFeetFromWicket(
-        effective.wicket!.vertices,
-        zoom: _controller.zoom,
-        family: effective.wicketFamily ?? WicketFamily.traditionalStumps,
-      );
-      effective = effective.copyWith(cameraToBatterM: feetToMetres(autoFeet));
-    }
-    return effective;
+    return widget.inputs.copyWith(trackDeliveries: trackDeliveries);
   }
 
   @override
@@ -86,13 +84,15 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _controller = UmpireCameraController(
-      openCamera: ref.read(frameSourceOpenerProvider),
+      openCamera: () => ref.read(frameSourceOpenerProvider)(),
       openSession: ref.read(liveSessionOpenerProvider),
       inputs: _effectiveInputs(trackDeliveries: false),
       keepAwake: ref.read(keepAwakeProvider),
     );
     _resultSub = _controller.results.listen((LiveDeliveryResult result) {
-      if (mounted) {
+      if (mounted && _deliveryArmed && !widget.awaitingScore) {
+        _recentRequest?.cancel();
+        _recentRequest = null;
         if (_continuousMode) {
           _handleContinuousDelivery(result);
         } else {
@@ -107,6 +107,25 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
   @override
   void didUpdateWidget(LiveCameraPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.reviewOpen) {
+      if (!oldWidget.reviewOpen) {
+        _disarmDelivery();
+        unawaited(_controller.stop());
+      }
+      return;
+    }
+    if (oldWidget.reviewOpen) {
+      _controller.updateInputs(_effectiveInputs(trackDeliveries: false));
+      unawaited(_open());
+      return;
+    }
+    if (widget.awaitingScore) {
+      _rearmTimer?.cancel();
+      _autoRearming = false;
+      if (_deliveryArmed) _disarmDelivery();
+    } else if (oldWidget.awaitingScore && _continuousMode) {
+      _armDelivery();
+    }
     if (oldWidget.inputs != widget.inputs) {
       _controller.updateInputs(_effectiveInputs(trackDeliveries: _deliveryArmed));
     }
@@ -168,7 +187,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
   }
 
   void _armDelivery() {
-    if (!_controller.isRunning || _deliveryArmed) {
+    if (!_controller.isRunning || _deliveryArmed || widget.awaitingScore || widget.reviewOpen) {
       return;
     }
     setState(() {
@@ -184,6 +203,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
         timer.cancel();
         return;
       }
+      if (_recentRequest != null) return;
       if (_armedRemainingSeconds > 1) {
         setState(() {
           _armedRemainingSeconds--;
@@ -207,7 +227,19 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
     });
   }
 
+  void _keepRecent() {
+    if (_recentRequest != null || !_deliveryArmed) return;
+    setState(() {
+      _recentRequest = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() => _recentRequest = null);
+      });
+    });
+    _controller.requestRecentFrames();
+  }
+
   void _disarmDelivery() {
+    _recentRequest?.cancel();
+    _recentRequest = null;
     _countdownTimer?.cancel();
     _countdownTimer = null;
     _rearmTimer?.cancel();
@@ -239,6 +271,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
 
   @override
   void dispose() {
+    _recentRequest?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _countdownTimer?.cancel();
     _rearmTimer?.cancel();
@@ -270,7 +303,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
         // Keep default timeout.
       }
     }
-    if (!mounted) {
+    if (!mounted || widget.reviewOpen || _inBackground || _markingStumps) {
       return;
     }
     _controller.setStartZoom(zoom);
@@ -281,7 +314,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
   }
 
   Future<void> _markStumps() async {
-    if (_markingStumps) {
+    if (_markingStumps || widget.awaitingScore) {
       return;
     }
     _disarmDelivery();
@@ -303,6 +336,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
@@ -331,14 +365,6 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
                 style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
-            if (running)
-              StatusChip(
-                label: _autoRearming
-                    ? 'Auto-arming (${_autoRearmSeconds}s)'
-                    : (_deliveryArmed
-                        ? (_continuousMode ? 'Continuous Mode' : watchLabel(status.watch))
-                        : (_continuousMode ? 'Continuous (Paused)' : 'Standby (Tap Start)')),
-              ),
             IconButton(
               tooltip: _expanded ? 'Hide the picture' : 'Show the picture',
               icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
@@ -346,6 +372,19 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
             ),
           ],
         ),
+        if (running)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: StatusChip(
+              label: widget.awaitingScore
+                  ? 'Review'
+                  : _autoRearming
+                  ? 'Auto-arming (${_autoRearmSeconds}s)'
+                  : (_deliveryArmed
+                        ? (_continuousMode ? 'Continuous Mode' : watchLabel(status.watch))
+                        : (_continuousMode ? 'Continuous (Paused)' : 'Standby (Tap Start)')),
+            ),
+          ),
         ..._body(context, status),
       ],
     );
@@ -391,38 +430,80 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
     final String? problem = _controller.problem;
     return <Widget>[
       const SizedBox(height: AppSpacing.sm),
-      _deliveryArmingControls(context, status),
+      if (widget.awaitingScore)
+        const MessageBanner(
+          kind: BannerKind.info,
+          message: 'Score or dismiss the last ball to track the next one.',
+        )
+      else
+        _deliveryArmingControls(context, status),
       const SizedBox(height: AppSpacing.xs),
-      Text(
-        _hint(status),
-        style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
-      ),
+      if (!widget.awaitingScore)
+        Text(_hint(status), style: text.bodySmall?.copyWith(color: AppColors.inkMuted)),
       if (_expanded) ...<Widget>[
         const SizedBox(height: AppSpacing.sm),
         CameraPreviewBox(
           source: _controller.source,
           maxHeight: 220,
-          currentZoom: _controller.zoom,
-          onZoomSelected: (double z) async {
-            await _controller.setZoom(z);
-            final LiveSettings? settings = ref.read(liveSettingsProvider);
-            await settings?.setZoomFor(widget.matchId, z);
-          },
-          overlay: IgnorePointer(
-            child: CustomPaint(
-              painter: LiveOverlayPainter(
-                candidates: status.candidates,
-                trail: status.trail,
-                wicket: (status.isSpatialAnchorLocked &&
-                        status.lockedWicketCorners != null &&
-                        status.lockedWicketCorners!.length >= 3)
-                    ? Polygon(status.lockedWicketCorners!)
-                    : widget.inputs.wicket,
+          // Zoom is part of the saved calibration. Change it only while marking.
+          overlay: LayoutBuilder(
+            builder: (context, box) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (tap) => _controller.chooseBatterAt(
+                Point2D(tap.localPosition.dx / box.maxWidth, tap.localPosition.dy / box.maxHeight),
+              ),
+              child: CustomPaint(
+                size: box.biggest,
+                painter: LiveOverlayPainter(
+                  candidates: status.candidates,
+                  stance: status.batterGroundPoint,
+                  heightNorm: status.batterHeightNorm,
+                  waistRatio: widget.inputs.rules.height.waistHeightRatio,
+                  shoulderRatio: widget.inputs.rules.height.shoulderHeightRatio,
+                  trail: status.trail,
+                  modelTrail: status.modelTrail,
+                  wicket:
+                      (status.isSpatialAnchorLocked &&
+                          status.lockedWicketCorners != null &&
+                          status.lockedWicketCorners!.length >= 3)
+                      ? Polygon(status.lockedWicketCorners!)
+                      : widget.inputs.wicket,
+                ),
               ),
             ),
           ),
         ),
       ],
+      if (status.chooseBatter)
+        Text(
+          _expanded
+              ? 'Tap the striker’s chest to select the right player.'
+              : 'Expand the camera and tap the striker’s chest.',
+          style: text.bodySmall?.copyWith(color: AppColors.creaseAmberInk),
+        ),
+      if (widget.inputs.rules.edgeReviewEnabled && _expanded && status.framesAnalysed >= 20)
+        Text(
+          status.audioReady
+              ? 'Edge review · microphone signal detected'
+              : 'Edge review · no recent audio. Check microphone access or use visual review.',
+          style: text.bodySmall?.copyWith(
+            color: status.audioReady ? AppColors.pitchGreenDark : AppColors.creaseAmberInk,
+          ),
+        ),
+      if (status.singlePose && _expanded)
+        const Text('Single-player mode. Keep other players clear of the wicket.'),
+      if (_expanded && status.modelFrames != null && status.modelFrames != 0)
+        Text(
+          status.modelFrames! < 0
+              ? 'Ball model unavailable. Motion tracking is still on.'
+              : 'Gold dots show possible ball positions · ${status.modelFrames} frames checked',
+          style: text.bodySmall?.copyWith(color: AppColors.creaseAmberInk),
+        ),
+      if (status.poseSeen && _expanded)
+        Text(
+          'Check the blue guide. Tap the striker’s chest to correct the selection.',
+          style: text.bodySmall?.copyWith(color: AppColors.skyBlueInk),
+        ),
       if (speed.isNotEmpty) ...<Widget>[
         const SizedBox(height: AppSpacing.xs),
         Text(speed, style: text.bodySmall?.copyWith(color: AppColors.inkMuted)),
@@ -437,7 +518,8 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
         const MessageBanner(
           kind: BannerKind.warning,
           title: 'This phone is struggling',
-          message: 'It cannot look at every picture, so a fast ball may be missed. Close other '
+          message:
+              'It cannot look at every picture, so a fast ball may be missed. Close other '
               'apps and keep the phone cool.',
         ),
       ],
@@ -445,14 +527,26 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
         const SizedBox(height: AppSpacing.sm),
         MessageBanner(kind: bannerKindFor(advice.level), message: advice.message),
       ],
+      if (!status.sceneChanged && status.isSpatialAnchorLocked && status.trackingConfidence < 0.5)
+        const MessageBanner(
+          kind: BannerKind.warning,
+          message: 'Wicket tracking is weak. Keep the outline clear or mark it again.',
+        ),
+      if (widget.inputs.pitchCalibration != null && status.pitchMoved)
+        const MessageBanner(
+          kind: BannerKind.warning,
+          message:
+              'View changed. Speed is off. Mark the wicket again to estimate the new distance.',
+        ),
       if (status.sceneChanged) ...<Widget>[
         const SizedBox(height: AppSpacing.sm),
         MessageBanner(
           kind: BannerKind.warning,
           title: 'The picture moved',
-          message: 'The phone may have been moved, so the marked stumps may be in the wrong '
+          message:
+              'The phone may have been moved, so the marked stumps may be in the wrong '
               'place. Check that the amber outline sits on the stumps.',
-          actionLabel: 'Mark stumps again',
+          actionLabel: 'Mark wicket again',
           onAction: () => unawaited(_markStumps()),
         ),
         Align(
@@ -472,9 +566,9 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
         spacing: AppSpacing.sm,
         children: <Widget>[
           TextButton.icon(
-            onPressed: () => unawaited(_markStumps()),
+            onPressed: widget.awaitingScore ? null : () => unawaited(_markStumps()),
             icon: const Icon(Icons.crop_free, size: 18),
-            label: const Text('Mark stumps again'),
+            label: const Text('Mark wicket again'),
           ),
           TextButton.icon(
             onPressed: _controller.relearn,
@@ -508,7 +602,7 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Text(
-                'BALL SCORED · Auto-arming next ball in ${_autoRearmSeconds}s...',
+                'Auto-arming next ball in ${_autoRearmSeconds}s...',
                 style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   color: AppColors.creaseAmberInk,
@@ -553,8 +647,8 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
                 Expanded(
                   child: Text(
                     _continuousMode
-                        ? 'CONTINUOUS TRACKING... Bowl now! (${_armedRemainingSeconds}s)'
-                        : 'RECORDING DELIVERY... Bowl now! (${_armedRemainingSeconds}s)',
+                        ? 'CONTINUOUS TRACKING (${_armedRemainingSeconds}s)'
+                        : 'RECORDING DELIVERY (${_armedRemainingSeconds}s)',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       color: AppColors.ballRed,
@@ -580,6 +674,13 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
                   ),
                 ),
               ],
+            ),
+            TextButton.icon(
+              onPressed: _recentRequest == null ? _keepRecent : null,
+              icon: const Icon(Icons.replay),
+              label: Text(
+                _recentRequest == null ? 'Missed ball? Keep recent frames' : 'Preparing replay…',
+              ),
             ),
             const SizedBox(height: 6),
             ClipRRect(
@@ -648,9 +749,11 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
           children: <Widget>[
             const Icon(Icons.all_inclusive, size: 16, color: AppColors.brandPrimary),
             const SizedBox(width: 4),
-            const Text(
-              'Continuous auto-arm mode',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            const Flexible(
+              child: Text(
+                'Auto-start after scoring',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
             ),
             const SizedBox(width: 8),
             Switch.adaptive(
@@ -682,9 +785,13 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel> with WidgetsB
           final String h = status.batterHeightM != null
               ? ' (${status.batterHeightM!.toStringAsFixed(2)} m)'
               : '';
-          return 'Ready! Batter in view$h; bowl now.';
+          if (status.sceneChanged ||
+              (status.isSpatialAnchorLocked && status.trackingConfidence < 0.5)) {
+            return 'Check the wicket outline before bowling.';
+          }
+          return 'Batter in view$h. Check the guide before bowling.';
         }
-        return 'Ready! Keep the whole batter and the stumps in the picture; bowl now.';
+        return 'Waiting for the batter. Keep the head, feet and wicket in view.';
       case LiveWatchState.tracking:
         return 'Following the ball…';
       case LiveWatchState.cooldown:

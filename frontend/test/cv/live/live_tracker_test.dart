@@ -389,7 +389,8 @@ void main() {
         );
       });
 
-      expect(reports.skip(22).any((LiveFrameReport r) => r.candidates.isNotEmpty), isTrue);
+      expect(reports[20].candidates, isNotEmpty);
+      expect(reports.skip(22).every((r) => r.candidates.isEmpty), isTrue);
       expect(captureIndexes(reports), isEmpty);
       expect(everTracking(reports), isFalse);
       expect(reports.every((LiveFrameReport r) => r.trail.isEmpty), isTrue);

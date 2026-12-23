@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import httpx
@@ -370,10 +371,14 @@ async def test_integrity_error_with_the_event_in_the_ledger_means_duplicate(
 ) -> None:
     """Another request applied this event between our ledger check and our insert."""
     account = await register(client)
-    answers = iter([False, True])
+    calls = 0
 
-    async def ledger_check(*_args: Any, **_kwargs: Any) -> bool:
-        return next(answers)
+    async def ledger_check(
+        _session: Any, _owner: uuid.UUID, ids: list[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        nonlocal calls
+        calls += 1
+        return set() if calls == 1 else set(ids)
 
     async def losing_handler(*_args: Any, **_kwargs: Any) -> None:
         _raise_integrity_error()
@@ -384,9 +389,31 @@ async def test_integrity_error_with_the_event_in_the_ledger_means_duplicate(
         (EntityType.TEAM, SyncAction.UPSERT),
         registry.Route(route.schema, losing_handler),
     )
-    monkeypatch.setattr(sync_service, "_already_applied", ledger_check)
+    monkeypatch.setattr(sync_service, "_applied_ids", ledger_check)
     result = await _status(client, account, event("TEAM", {"id": uid(), "name": "Reds"}))
     assert result["status"] == "DUPLICATE"
+    assert calls == 2
+
+
+async def test_one_ledger_read_per_batch_even_with_retries(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = await register(client)
+    read_ids = sync_service._applied_ids
+    sizes: list[int] = []
+
+    async def track(session: Any, owner: uuid.UUID, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        sizes.append(len(ids))
+        return await read_ids(session, owner, ids)
+
+    monkeypatch.setattr(sync_service, "_applied_ids", track)
+    events = [event("TEAM", {"id": uid(), "name": f"T{i}"}) for i in range(98)]
+    bad = {**events[0], "payload": {}}
+    batch = [bad, *events, events[0]]
+    results = await push(client, account, batch)
+    assert [r["status"] for r in results] == ["REJECTED", *(["APPLIED"] * 98), "DUPLICATE"]
+    assert all(r["status"] == "DUPLICATE" for r in await push(client, account, batch))
+    assert sizes == [100, 100]
 
 
 async def test_integrity_error_without_a_ledger_entry_is_an_internal_error(

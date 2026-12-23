@@ -286,7 +286,7 @@ Server adds: `created_at`, `updated_at`.
 | `result_summary` | string \| null | ≤ 255 |
 
 Server adds: `owner_id`, `created_at`, `updated_at`.
-`DELETE` payload: `{ "id": "uuid" }` — hard-deletes the match and every child row. Deleting a non-existent match is `APPLIED` (idempotent).
+`DELETE` takes `{ "id": "uuid" }`. It removes the match, its children and the owner's replay records for that match ID. The server attempts to remove the associated storage objects in the background after commit. Deleting a non-existent match is `APPLIED` (idempotent), including when replays arrived before match sync.
 `team_a_id`/`team_b_id` cannot be changed after the first `UPSERT` (`INVALID_STATE`).
 
 #### `MATCH_PLAYER` — action `UPSERT`

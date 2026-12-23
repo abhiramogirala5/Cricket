@@ -90,7 +90,8 @@ class _MatchHubScreenState extends ConsumerState<MatchHubScreen> {
     final bool confirmed = await confirmAction(
       context,
       title: 'Finish the match?',
-      message: 'The result will be worked out from both innings. You cannot score more balls '
+      message:
+          'The result will be worked out from both innings. You cannot score more balls '
           'after this.',
       confirmLabel: 'Finish match',
     );
@@ -98,8 +99,9 @@ class _MatchHubScreenState extends ConsumerState<MatchHubScreen> {
       return;
     }
     await _run(() async {
-      final MatchResult result =
-          await ref.read(matchRepositoryProvider).completeMatch(widget.matchId);
+      final MatchResult result = await ref
+          .read(matchRepositoryProvider)
+          .completeMatch(widget.matchId);
       if (mounted) {
         showMessage(context, result.summary);
       }
@@ -126,7 +128,8 @@ class _MatchHubScreenState extends ConsumerState<MatchHubScreen> {
     final bool confirmed = await confirmAction(
       context,
       title: 'Delete this match?',
-      message: 'The match, its scorecard and every ball will be removed from this phone and '
+      message:
+          'The match, its scorecard and every ball will be removed from this phone and '
           'from your account. This cannot be undone.',
       confirmLabel: 'Delete',
       destructive: true,
@@ -338,7 +341,11 @@ class _HubContent extends ConsumerWidget {
         _AssistantCard(
           bundle: bundle,
           engine: engine,
-          onMark: engine.isAvailable && !match.isFinished
+          onMark:
+              engine.isAvailable &&
+                  !match.isFinished &&
+                  step.kind != MatchStepKind.toss &&
+                  step.kind != MatchStepKind.scan
               ? () => context.push(Routes.autoScan(match.id))
               : null,
         ),
@@ -419,15 +426,17 @@ class _AssistantCard extends StatelessWidget {
       message = 'The umpire camera is off on this phone. You score every ball yourself.';
     } else if (wicket == null) {
       message = live
-          ? 'The stumps have not been marked yet. Mark them once and the camera follows every '
-              'ball, suggests wides and no-balls, and keeps a replay.'
+          ? 'Mark the wicket, including a chair or bricks. The camera can track the '
+                'ball and save a replay.'
           : 'The pitch has not been scanned yet.';
     } else if (live) {
-      message = '${wicket.wicketFamily.label} marked. The camera follows every ball, suggests '
-          'wides and no-balls, and keeps a replay. You always make the final call.';
+      message =
+          '${wicket.wicketFamily.label} marked. The camera can suggest '
+          'wides and no-balls. You make the final call.';
     } else {
       final ScanReadiness readiness = ScanReadiness.fromConfidence(wicket.finalConfidence);
-      message = '${wicket.wicketFamily.label} found (${formatPercent(wicket.finalConfidence)} '
+      message =
+          '${wicket.wicketFamily.label} found (${formatPercent(wicket.finalConfidence)} '
           'sure). ${readiness.label}.';
     }
     return Card(
@@ -457,7 +466,7 @@ class _AssistantCard extends StatelessWidget {
                   icon: const Icon(Icons.crop_free, size: 18),
                   label: Text(
                     live
-                        ? (wicket == null ? 'Mark the stumps' : 'Mark the stumps again')
+                        ? (wicket == null ? 'Mark the wicket' : 'Mark the wicket again')
                         : (wicket == null ? 'Scan the pitch' : 'Scan the pitch again'),
                   ),
                 ),
@@ -555,9 +564,7 @@ class _SetupFlowStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String step2Label = !scanAvailable
-        ? '2. Camera (Off)'
-        : (markByHand ? '2. Mark Stumps' : '2. Scan Pitch');
+    final String step2Label = markByHand ? '2. Wicket' : '2. Scan pitch';
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
@@ -572,18 +579,20 @@ class _SetupFlowStepper extends StatelessWidget {
               ),
             ),
             const Icon(Icons.chevron_right, size: 16, color: AppColors.inkMuted),
-            Expanded(
-              child: _StepPill(
-                label: step2Label,
-                done: stumpsDone || !scanAvailable,
-                active: tossDone && scanAvailable && !stumpsDone,
-                onTap: onStumpsTap,
+            if (scanAvailable) ...[
+              Expanded(
+                child: _StepPill(
+                  label: step2Label,
+                  done: stumpsDone,
+                  active: tossDone && !stumpsDone,
+                  onTap: tossDone ? onStumpsTap : null,
+                ),
               ),
-            ),
-            const Icon(Icons.chevron_right, size: 16, color: AppColors.inkMuted),
+              const Icon(Icons.chevron_right, size: 16, color: AppColors.inkMuted),
+            ],
             Expanded(
               child: _StepPill(
-                label: '3. Play',
+                label: scanAvailable ? '3. Play' : '2. Play',
                 done: false,
                 active: tossDone && (!scanAvailable || stumpsDone),
               ),
@@ -596,12 +605,7 @@ class _SetupFlowStepper extends StatelessWidget {
 }
 
 class _StepPill extends StatelessWidget {
-  const _StepPill({
-    required this.label,
-    required this.done,
-    required this.active,
-    this.onTap,
-  });
+  const _StepPill({required this.label, required this.done, required this.active, this.onTap});
 
   final String label;
   final bool done;

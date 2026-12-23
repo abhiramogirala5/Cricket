@@ -10,7 +10,10 @@ import 'package:gully_umpire/cv/audio/acoustic_impulse_detector.dart';
 import 'package:gully_umpire/cv/live/batter_pose_estimator.dart';
 import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/cv/live/live_tracker.dart';
+import 'package:gully_umpire/cv/live/pitch_calibration.dart';
+import 'package:gully_umpire/cv/live/ground_measurement.dart';
 import 'package:gully_umpire/cv/live/pose_buffer.dart';
+import 'package:gully_umpire/cv/live/platform/cricket_detector.dart';
 import 'package:gully_umpire/cv/live/vision_protocol.dart';
 import 'package:gully_umpire/cv/live/vision_worker.dart';
 import 'package:gully_umpire/cv/live/zoom_advice.dart';
@@ -29,11 +32,19 @@ final class LiveSessionStatus {
     this.latencyMs = 0,
     this.framesAnalysed = 0,
     this.framesDropped = 0,
+    this.modelTrail = const [],
+    this.modelFrames,
     this.pictureWidth = 0,
     this.pictureHeight = 0,
     this.candidates = const <BallObservation>[],
     this.trail = const <BallObservation>[],
+    this.pitchGuide = const PitchGuide('Waiting for the camera…'),
+    this.pitchMoved = false,
+    this.steadyView,
     this.poseSeen = false,
+    this.chooseBatter = false,
+    this.singlePose = false,
+    this.audioReady = false,
     this.zoom = const ZoomAdvice(level: FramingLevel.unknown, message: 'Waiting for the camera.'),
     this.sceneChanged = false,
     this.problem,
@@ -56,6 +67,8 @@ final class LiveSessionStatus {
 
   final int framesAnalysed;
   final int framesDropped;
+  final List<BallObservation> modelTrail;
+  final int? modelFrames;
 
   /// Size of the analysed pictures (for placing the overlay).
   final int pictureWidth;
@@ -69,6 +82,12 @@ final class LiveSessionStatus {
 
   /// The batter was measured within the last moments.
   final bool poseSeen;
+  final bool chooseBatter;
+  final bool singlePose;
+  final bool audioReady;
+  final PitchGuide pitchGuide;
+  final PitchView? steadyView;
+  final bool pitchMoved;
 
   /// Whether the camera is close enough to the batter.
   final ZoomAdvice zoom;
@@ -111,11 +130,20 @@ final class LiveSessionStatus {
     double? latencyMs,
     int? framesAnalysed,
     int? framesDropped,
+    List<BallObservation>? modelTrail,
+    int? modelFrames,
     int? pictureWidth,
     int? pictureHeight,
     List<BallObservation>? candidates,
     List<BallObservation>? trail,
+    bool? pitchMoved,
+    PitchView? steadyView,
+    bool clearView = false,
+    PitchGuide? pitchGuide,
     bool? poseSeen,
+    bool? chooseBatter,
+    bool? singlePose,
+    bool? audioReady,
     ZoomAdvice? zoom,
     bool? sceneChanged,
     String? problem,
@@ -136,16 +164,24 @@ final class LiveSessionStatus {
       latencyMs: latencyMs ?? this.latencyMs,
       framesAnalysed: framesAnalysed ?? this.framesAnalysed,
       framesDropped: framesDropped ?? this.framesDropped,
+      modelFrames: modelFrames ?? this.modelFrames,
+      modelTrail: modelTrail ?? this.modelTrail,
       pictureWidth: pictureWidth ?? this.pictureWidth,
       pictureHeight: pictureHeight ?? this.pictureHeight,
       candidates: candidates ?? this.candidates,
       trail: trail ?? this.trail,
+      pitchMoved: pitchMoved ?? this.pitchMoved,
+      steadyView: clearView ? null : steadyView ?? this.steadyView,
+      pitchGuide: pitchGuide ?? this.pitchGuide,
       poseSeen: poseSeen ?? this.poseSeen,
+      chooseBatter: chooseBatter ?? this.chooseBatter,
+      singlePose: singlePose ?? this.singlePose,
+      audioReady: audioReady ?? this.audioReady,
       zoom: zoom ?? this.zoom,
       sceneChanged: sceneChanged ?? this.sceneChanged,
       problem: clearProblem ? null : (problem ?? this.problem),
       deliveries: deliveries ?? this.deliveries,
-      batterHeightM: batterHeightM ?? this.batterHeightM,
+      batterHeightM: clearBatterPose ? null : batterHeightM ?? this.batterHeightM,
       batterGroundPoint: clearBatterPose ? null : (batterGroundPoint ?? this.batterGroundPoint),
       batterHeightNorm: clearBatterPose ? null : (batterHeightNorm ?? this.batterHeightNorm),
       lockedWicketCorners: clearLockedWicketCorners
@@ -159,6 +195,8 @@ final class LiveSessionStatus {
 
 /// What the camera controller needs from a live session (so tests can stand in for the real one).
 abstract interface class LiveSessionPort {
+  void requestRecentFrames();
+
   /// Status updates for the overlay.
   Stream<LiveSessionStatus> get status;
 
@@ -214,14 +252,16 @@ final class LiveVisionSession implements LiveSessionPort {
     required BatterPoseEstimator poseEstimator,
     required LiveInputs inputs,
     AudioAnalyzer? audioAnalyzer,
+    this.detector,
+    this.onCameraReady,
     Future<void> Function()? onDispose,
     this.uiIntervalMs = 66,
     this.poseIntervalMs = 200,
-  })  : _worker = worker,
-        _pose = poseEstimator,
-        _audio = audioAnalyzer,
-        _onDispose = onDispose,
-        _inputs = inputs {
+  }) : _worker = worker,
+       _pose = poseEstimator,
+       _audio = audioAnalyzer,
+       _onDispose = onDispose,
+       _inputs = inputs {
     _reportSub = _worker.reports.listen(_onReport);
     _captureSub = _worker.captures.listen((DecodedCapture c) => unawaited(_onCapture(c)));
     _errorSub = _worker.errors.listen(_onWorkerError);
@@ -235,9 +275,41 @@ final class LiveVisionSession implements LiveSessionPort {
   final int poseIntervalMs;
 
   final VisionWorker _worker;
+  final LiveCricketDetector? detector;
+  final Future<void> Function(LiveVisionSession)? onCameraReady;
+  bool _cameraReady = false;
   final BatterPoseEstimator _pose;
   final AudioAnalyzer? _audio;
   final Future<void> Function()? _onDispose;
+  // Count actual processed frames. A 60 fps camera request may be negotiated
+  // down to 30, and nominal clock periods include dropped frames.
+  int? _rateStart;
+  int _rateFrames = 0;
+  double _processedRate = 0;
+
+  double? get acousticDistanceM {
+    if (_status.sceneChanged ||
+        (_status.isSpatialAnchorLocked && _status.trackingConfidence < 0.5)) {
+      return null;
+    }
+    if (_inputs.cameraToBatterM != null) return _inputs.cameraToBatterM;
+    final pitch = _inputs.pitchCalibration;
+    final view = _currentView;
+    if (pitch == null ||
+        view == null ||
+        _pitchMoved ||
+        !pitch.view.matches(view) ||
+        (pitch.ground && _steady == null)) {
+      return null;
+    }
+    return pitch.cameraM;
+  }
+
+  final PitchSampler _pitchSampler = PitchSampler();
+  final _views = GroundViewSampler();
+  PitchView? _steady;
+  PitchView? _currentView;
+  bool _pitchMoved = false;
   final PoseBuffer _poses = PoseBuffer();
   final OpticalWicketTracker _opticalTracker = OpticalWicketTracker();
   LumaFrame? _latestLumaFrame;
@@ -254,6 +326,29 @@ final class LiveVisionSession implements LiveSessionPort {
   LiveSessionStatus _status = const LiveSessionStatus();
   bool _disposed = false;
   bool _poseBusy = false;
+  int _calibration = 0;
+
+  void chooseBatterAt(Point2D point) {
+    if (_disposed) return;
+    _clearPose();
+    _pose.reset(tap: point);
+    _emit(force: true);
+  }
+
+  void _clearPose() {
+    _pose.reset();
+    _calibration++;
+    _poses.clear();
+    _pitchSampler.reset();
+    _lastPoseOkMs = -1000000;
+    _status = _status.copyWith(
+      poseSeen: false,
+      chooseBatter: false,
+      clearBatterPose: true,
+      pitchGuide: const PitchGuide('Waiting for a steady view…'),
+    );
+  }
+
   bool _everWatching = false;
   int _lastPoseMs = -1000000;
   int _lastPoseOkMs = -1000000;
@@ -278,11 +373,33 @@ final class LiveVisionSession implements LiveSessionPort {
   LiveInputs get inputs => _inputs;
 
   /// Latest camera clock timestamp seen by this session (used to align audio chunks).
-  int get currentTimestampMs => _lastFrameMs;
+  final Stopwatch _sinceFrame = Stopwatch();
+  int get currentTimestampMs => _lastFrameMs + _sinceFrame.elapsedMilliseconds;
 
   /// Replaces the match facts (the batter changed, the wicket was marked again, ...).
   @override
   void updateInputs(LiveInputs inputs) {
+    if (_inputs.trackDeliveries != inputs.trackDeliveries) _resetModel();
+    if (_inputs.trackDeliveries && !inputs.trackDeliveries) {
+      _calibration++;
+    }
+    // Diameter only affects the later distance fit. A size correction during
+    // capture must preserve the existing image track and batter samples.
+    if (_inputs.strikerId != inputs.strikerId ||
+        _inputs.batsmanHeightM != inputs.batsmanHeightM ||
+        _inputs.hasDeclaredHeight != inputs.hasDeclaredHeight ||
+        _inputs.battingHand != inputs.battingHand ||
+        _inputs.wicketFamily != inputs.wicketFamily ||
+        _inputs.wicket != inputs.wicket) {
+      _calibration++;
+      _clearPose();
+      _resetModel();
+      _worker.setTrackingEnabled(false);
+      if (_inputs.wicket != inputs.wicket && _opticalTracker.isAnchorLocked) {
+        unlockSpatialAnchor();
+      }
+    }
+    if (_inputs.pitchCalibration != inputs.pitchCalibration) _pitchMoved = false;
     _inputs = inputs;
     _worker.setTrackingEnabled(inputs.trackDeliveries);
   }
@@ -295,6 +412,23 @@ final class LiveVisionSession implements LiveSessionPort {
       return;
     }
     _lastFrameMs = frame.timestampMs;
+    _currentView = frame.pitchView;
+    _steady = _views.add(frame.timestampMs, frame.pitchView);
+    final pitch = _inputs.pitchCalibration;
+    if (pitch != null &&
+        _currentView != null &&
+        (!pitch.view.matches(_currentView!) ||
+            (pitch.ground && !sameGroundView(pitch.view, _currentView!)))) {
+      _pitchMoved = true;
+    }
+    _sinceFrame
+      ..reset()
+      ..start();
+    if (!_cameraReady && _inputs.strikerId != null && _inputs.rules.edgeReviewEnabled) {
+      _cameraReady = true;
+      final startAudio = onCameraReady;
+      if (startAudio != null) unawaited(startAudio(this));
+    }
     _worker.offerFrame(
       yPlane: frame.yPlane,
       width: frame.width,
@@ -303,6 +437,9 @@ final class LiveVisionSession implements LiveSessionPort {
       rotationDegrees: frame.rotationDegrees,
       timestampMs: frame.timestampMs,
     );
+    if (_inputs.trackDeliveries && !_status.sceneChanged && detector != null) {
+      unawaited(detector!.offer(frame));
+    }
     _maybeMeasurePose(frame);
     _processOpticalTracking(frame);
   }
@@ -352,7 +489,10 @@ final class LiveVisionSession implements LiveSessionPort {
       }
       if (_opticalTracker.isAnchorLocked) {
         final AnchorTrackingResult result = _opticalTracker.updateAnchor(_latestLumaFrame!);
-        if (result.hasMoved) {
+        // A stationary outline may have lost its reference patches.
+        if (result.hasMoved ||
+            !_status.isSpatialAnchorLocked ||
+            result.confidence != _status.trackingConfidence) {
           _status = _status.copyWith(
             lockedWicketCorners: result.corners,
             isSpatialAnchorLocked: true,
@@ -437,9 +577,13 @@ final class LiveVisionSession implements LiveSessionPort {
   /// Makes the tracker learn the scene again (and forgets that the scene changed).
   @override
   void relearn() {
+    _views.clear();
+    _steady = null;
+    _status = _status.copyWith(clearView: true);
     _worker.reset();
+    _resetModel();
     _everWatching = false;
-    _poses.clear();
+    _clearPose();
     _status = _status.copyWith(sceneChanged: false, watch: LiveWatchState.learning);
     _emit(force: true);
   }
@@ -447,6 +591,7 @@ final class LiveVisionSession implements LiveSessionPort {
   /// The person has checked the stumps after a scene change.
   @override
   void acknowledgeSceneChange() {
+    _resetModel();
     _status = _status.copyWith(sceneChanged: false);
     _emit(force: true);
   }
@@ -461,6 +606,7 @@ final class LiveVisionSession implements LiveSessionPort {
     await _captureSub.cancel();
     await _errorSub.cancel();
     await _worker.dispose();
+    await detector?.dispose();
     await _pose.close();
     await _audio?.dispose();
     await _onDispose?.call();
@@ -470,29 +616,47 @@ final class LiveVisionSession implements LiveSessionPort {
 
   // ---- worker messages ---------------------------------------------------------------------
 
+  void _resetModel() {
+    detector?.reset();
+    _status = _status.copyWith(modelTrail: const [], modelFrames: detector == null ? null : 0);
+  }
+
   void _onReport(DecodedReport decoded) {
     if (_disposed) {
       return;
     }
     final LiveFrameReport report = decoded.report;
+    if (_inputs.trackDeliveries && decoded.sourceMs != null) {
+      detector?.pairFrame(decoded.sourceMs!, report.timestampMs);
+    }
+    _rateStart ??= report.timestampMs;
+    final span = report.timestampMs - _rateStart!;
+    if (span >= 500) {
+      _processedRate = 1000 * _rateFrames / span;
+      _rateStart = report.timestampMs;
+      _rateFrames = 0;
+    }
+    _rateFrames++;
     bool sceneChanged = _status.sceneChanged;
     if (report.state == LiveWatchState.learning) {
       if (_everWatching) {
         sceneChanged = true;
-        _poses.clear();
+        if (_inputs.pitchCalibration != null) _pitchMoved = true;
+        _clearPose();
         _everWatching = false;
       }
     } else {
       _everWatching = true;
     }
-    final LiveWatchState watchState =
-        _inputs.trackDeliveries ? report.state : LiveWatchState.watching;
+    final LiveWatchState watchState = _inputs.trackDeliveries
+        ? report.state
+        : LiveWatchState.watching;
     final bool stateChanged = watchState != _status.watch;
     if (_status.problem != null) {
       _reportsSinceProblem += 1;
     }
     final bool clearProblem = _status.problem != null && _reportsSinceProblem >= 60;
-    final bool poseSeen = _lastFrameMs - _lastPoseOkMs < 2500;
+    final bool poseSeen = _lastFrameMs - _lastPoseOkMs < 800;
     double? batterHeightM;
     Point2D? batterGroundPoint;
     double? batterHeightNorm;
@@ -501,14 +665,17 @@ final class LiveVisionSession implements LiveSessionPort {
       if (latest != null) {
         batterGroundPoint = Point2D(latest.centerX, latest.groundY);
         batterHeightNorm = latest.heightNorm;
-        final Polygon? trackedWicket = (_status.isSpatialAnchorLocked &&
+        final Polygon? trackedWicket =
+            (_status.isSpatialAnchorLocked &&
                 _status.lockedWicketCorners != null &&
                 _status.lockedWicketCorners!.length >= 3)
             ? Polygon(_status.lockedWicketCorners!)
             : _inputs.wicket;
         if (_inputs.hasDeclaredHeight && _inputs.batsmanHeightM > 0) {
           batterHeightM = _inputs.batsmanHeightM;
-        } else if (trackedWicket != null && trackedWicket.isValid) {
+        } else if (trackedWicket != null &&
+            trackedWicket.isValid &&
+            _inputs.wicketFamily == WicketFamily.traditionalStumps) {
           batterHeightM = estimateOpticalBatsmanHeightM(
             batterHeightNorm: latest.heightNorm,
             wicket: trackedWicket,
@@ -517,18 +684,25 @@ final class LiveVisionSession implements LiveSessionPort {
           );
         }
       }
-      batterHeightM ??= _inputs.batsmanHeightM > 0 ? _inputs.batsmanHeightM : null;
     }
     _status = _status.copyWith(
       watch: watchState,
-      fps: report.fps,
+      audioReady:
+          _audio is AcousticImpulseDetector &&
+          _audio.covers(_lastFrameMs - 400, _lastFrameMs - 200),
+      fps: _processedRate,
+      steadyView: _steady,
+      clearView: _steady == null,
       latencyMs: _worker.averageLatencyMs,
       framesAnalysed: _worker.processedFrames,
       framesDropped: _worker.droppedFrames,
+      modelFrames: detector?.failed == true ? -1 : detector?.measured,
+      modelTrail: sceneChanged ? const [] : detector?.recent(_lastFrameMs),
       pictureWidth: decoded.width,
       pictureHeight: decoded.height,
       candidates: report.candidates,
       trail: report.trail,
+      pitchMoved: _pitchMoved,
       poseSeen: poseSeen,
       batterHeightM: batterHeightM,
       batterGroundPoint: batterGroundPoint,
@@ -550,21 +724,29 @@ final class LiveVisionSession implements LiveSessionPort {
     _emit(force: true);
   }
 
+  @override
+  void requestRecentFrames() {
+    if (!_disposed && _inputs.trackDeliveries) _worker.requestRecentFrames();
+  }
+
   Future<void> _onCapture(DecodedCapture decoded) {
     if (!_inputs.trackDeliveries) {
       return Future<void>.value();
     }
     // One delivery at a time, in the order they were bowled.
-    _analysisQueue = _analysisQueue.then((_) => _analyse(decoded));
+    final int calibration = _calibration;
+    _analysisQueue = _analysisQueue.then((_) => _analyse(decoded, calibration));
     return _analysisQueue;
   }
 
-  Future<void> _analyse(DecodedCapture decoded) async {
-    if (_disposed || !decoded.capture.isUsable) {
+  Future<void> _analyse(DecodedCapture decoded, int calibration) async {
+    final manual = decoded.capture.observations.isEmpty && decoded.replay != null;
+    if (_disposed || calibration != _calibration || (!decoded.capture.isUsable && !manual)) {
       return;
     }
     try {
-      final Polygon? trackedWicket = (_status.isSpatialAnchorLocked &&
+      final Polygon? trackedWicket =
+          (_status.isSpatialAnchorLocked &&
               _status.lockedWicketCorners != null &&
               _status.lockedWicketCorners!.length >= 3)
           ? Polygon(_status.lockedWicketCorners!)
@@ -572,24 +754,46 @@ final class LiveVisionSession implements LiveSessionPort {
       // A picture that no longer matches the one the stumps were marked on means the phone may have
       // been moved: the stumps are less sure, and the entered distance to the batter is no longer
       // known to be right, so no speed is worked out.
-      final LiveInputs withTrackedWicket =
-          trackedWicket == null ? _inputs : _inputs.copyWith(wicket: trackedWicket);
-      final LiveInputs effective = _status.sceneChanged
+      final LiveInputs withTrackedWicket = trackedWicket == null
+          ? _inputs
+          : _inputs.copyWith(wicket: trackedWicket);
+      LiveInputs effective =
+          _status.sceneChanged ||
+              (_status.isSpatialAnchorLocked && _status.trackingConfidence < 0.5)
           ? withTrackedWicket.copyWith(wicketConfidence: 0.6, withoutDistance: true)
           : withTrackedWicket;
+      final pitch = effective.pitchCalibration;
+      if (pitch != null &&
+          effective.cameraToBatterM == null &&
+          (_pitchMoved ||
+              (pitch.ground && _steady == null) ||
+              !effective.hasDeclaredHeight ||
+              !pitch.consistentWith(
+                _currentView,
+                effective.batsmanHeightM,
+                _poses.window(decoded.capture.startMs - 1200, decoded.capture.startMs + 150),
+              ))) {
+        effective = effective.copyWith(withoutDistance: true);
+      }
       final AudioAnalyzer? audio = _audio;
+      final AcousticImpulseDetector? mic = audio is AcousticImpulseDetector ? audio : null;
       final Future<List<AudioImpulse>> Function(int fromMs, int toMs)? impulseLookup =
-          (audio == null || (audio is AcousticImpulseDetector && !audio.hasAudioStream))
-              ? null
-              : audio.getRecentImpulses;
+          (audio == null ||
+              (mic != null && !mic.covers(decoded.capture.endMs - 200, decoded.capture.endMs)))
+          ? null
+          : audio.getRecentImpulses;
       final LiveDeliveryResult result = await analyseLiveDelivery(
         decoded: decoded,
         poses: _poses.window(decoded.capture.startMs - 2500, decoded.capture.endMs),
         inputs: effective,
         nowMs: _lastFrameMs,
         impulseLookup: impulseLookup,
+        peakLookup: mic?.peaksAround,
+        modelPoints: _status.sceneChanged
+            ? const []
+            : detector?.replayPoints(decoded.capture.startMs, decoded.capture.endMs) ?? const [],
       );
-      if (_disposed) {
+      if (_disposed || calibration != _calibration || !_inputs.trackDeliveries) {
         return;
       }
       _status = _status.copyWith(deliveries: _status.deliveries + 1);
@@ -608,7 +812,8 @@ final class LiveVisionSession implements LiveSessionPort {
   // ---- batter pose --------------------------------------------------------------------------
 
   void _maybeMeasurePose(RawCameraFrame frame) {
-    final Polygon? wicket = (_status.isSpatialAnchorLocked &&
+    final Polygon? wicket =
+        (_status.isSpatialAnchorLocked &&
             _status.lockedWicketCorners != null &&
             _status.lockedWicketCorners!.length >= 3)
         ? Polygon(_status.lockedWicketCorners!)
@@ -621,7 +826,9 @@ final class LiveVisionSession implements LiveSessionPort {
     }
     // Keep sampling at a lighter cadence during ball flight so lateral stance shifts
     // (wide rule: batsmanMovedTowardBall) can be detected up to arrival without saturating CPU.
-    final int intervalMs = _status.watch == LiveWatchState.tracking ? poseIntervalMs * 2 : poseIntervalMs;
+    final int intervalMs = _status.watch == LiveWatchState.tracking
+        ? poseIntervalMs * 2
+        : poseIntervalMs;
     if (frame.timestampMs - _lastPoseMs < intervalMs) {
       return;
     }
@@ -632,18 +839,57 @@ final class LiveVisionSession implements LiveSessionPort {
 
   Future<void> _measurePose(RawCameraFrame frame, Polygon wicket) async {
     try {
-      final PoseResult? pose = await _pose.estimate(frame, wicket);
-      if (_disposed || pose == null) {
+      final int calibration = _calibration;
+      final family = _inputs.wicketFamily;
+      final PoseResult? pose = await _pose.estimate(
+        frame,
+        wicket,
+        allowLowTarget: family != null && family != WicketFamily.traditionalStumps,
+      );
+      if (_disposed || calibration != _calibration) {
         return;
       }
-      final PoseSample? sample = poseSampleFrom(pose, frame.timestampMs);
+      if (_pose.ambiguous) {
+        _poses.clear();
+        _lastPoseOkMs = -1000000;
+        _pitchSampler.reset();
+      }
+      _status = _status.copyWith(
+        chooseBatter: _pose.ambiguous,
+        singlePose: _pose.degraded,
+        clearBatterPose: _pose.ambiguous,
+        poseSeen: _pose.ambiguous ? false : null,
+      );
+      final PoseSample? sample = pose == null ? null : poseSampleFrom(pose, frame.timestampMs);
+      if (!_inputs.trackDeliveries) {
+        final view = frame.pitchView;
+        final current = _currentView;
+        final valid =
+            view != null &&
+            current != null &&
+            view.matches(current) &&
+            _lastFrameMs - frame.timestampMs < 550;
+        final standing = valid && pose != null
+            ? standingSample(pose, frame.timestampMs, view.aspect)
+            : null;
+        final guide = _pitchSampler.add(view, standing, wicket);
+        _status = _status.copyWith(
+          pitchGuide: valid && sample != null && standing == null
+              ? PitchGuide('Ask the player to stand tall with both shoes visible.', view: view)
+              : guide,
+        );
+      }
       if (sample != null) {
         _poses.add(sample);
         _lastPoseOkMs = frame.timestampMs;
       }
     } on Object catch (error) {
       if (!_disposed) {
-        _status = _status.copyWith(problem: 'The batter could not be measured: $error');
+        _pitchSampler.reset();
+        _status = _status.copyWith(
+          pitchGuide: const PitchGuide('Waiting for a clear view of the player.'),
+          problem: 'The batter could not be measured: $error',
+        );
         _reportsSinceProblem = 0;
       }
     } finally {

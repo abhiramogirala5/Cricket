@@ -2,12 +2,15 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gully_umpire/core/errors/app_exception.dart';
 import 'package:gully_umpire/data/local/local_store.dart';
 import 'package:gully_umpire/data/replays/replay_record.dart';
 import 'package:gully_umpire/data/replays/replay_store.dart';
+import 'package:gully_umpire/data/repositories/match_repository.dart';
 import 'package:path/path.dart' as p;
 
 import '../../support/data_test_support.dart';
+import '../repositories/match_repository_test.dart' show basicInput;
 import 'replay_test_support.dart';
 
 void main() {
@@ -106,6 +109,20 @@ void main() {
       expect(await store.hasFile('r1'), isFalse);
       expect(await store.read('r1'), isNull);
     });
+  });
+
+  test('match deletion cancels its uploads and removes only its own replay files', () async {
+    final repo = MatchRepository(
+      store: database, clock: clock, ids: SequenceIds(), syncEnabled: true, replays: store,
+    );
+    final match = await repo.createMatch(basicInput());
+    await store.save(id: 'gone', matchId: match.match.id, bytes: makeReplayBytes(), deliveryId: 'd1');
+    await store.save(id: 'kept', matchId: 'other', bytes: makeReplayBytes(), deliveryId: 'd2');
+    await repo.deleteMatch(match.match.id);
+    expect(await store.record('gone'), isNull);
+    expect(File(p.join(folder.path, 'gone.gur')).existsSync(), isFalse);
+    expect(await store.hasFile('kept'), isTrue);
+    expect((await store.pendingUploads()).single.id, 'kept');
   });
 
   group('attaching to a delivery', () {
@@ -240,6 +257,21 @@ void main() {
   });
 
   group('prune', () {
+    test('a download at the storage limit cannot evict the only copy of a local replay', () async {
+      store = makeStore(maxPacks: 1);
+      await add('local', deliveryId: 'd1');
+      await expectLater(
+        store.save(
+          id: 'download', matchId: 'match-1', bytes: makeReplayBytes(),
+          deliveryId: 'd2', alreadyUploaded: true,
+        ),
+        throwsA(isA<LocalDataException>()),
+      );
+      expect(await store.hasFile('local'), isTrue);
+      expect((await store.pendingUploads()).single.id, 'local');
+      expect(await store.hasFile('download'), isFalse);
+    });
+
     test('a replay of a ball that was never scored goes after six hours', () async {
       await add('old');
       clock.advance(const Duration(hours: 7));

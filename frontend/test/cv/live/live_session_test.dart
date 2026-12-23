@@ -11,12 +11,14 @@ import 'package:gully_umpire/cv/live/crop_pose.dart';
 import 'package:gully_umpire/cv/live/live_analysis.dart';
 import 'package:gully_umpire/cv/live/live_session.dart';
 import 'package:gully_umpire/cv/live/live_tracker.dart';
+import 'package:gully_umpire/cv/live/pitch_calibration.dart';
 import 'package:gully_umpire/cv/live/replay_codec.dart';
 import 'package:gully_umpire/cv/live/replay_meta.dart';
 import 'package:gully_umpire/cv/live/vision_worker.dart';
 import 'package:gully_umpire/cv/live/zoom_advice.dart';
 import 'package:gully_umpire/cv/pipelines/ball_observation.dart';
 import 'package:gully_umpire/cv/vision/luma_frame.dart';
+import 'package:gully_umpire/cv/rules/umpiring_rules.dart';
 
 import '../../support/live_fixtures.dart';
 import '../../support/synthetic_scene.dart';
@@ -55,7 +57,7 @@ LumaFrame scenePicture(
 }
 
 /// The picture as the camera hands it over (NV21, upright, no row padding).
-RawCameraFrame cameraPicture(LumaFrame frame) {
+RawCameraFrame cameraPicture(LumaFrame frame, {PitchView? view}) {
   final int count = frame.width * frame.height;
   final Uint8List nv21 = Uint8List(count * 3 ~/ 2);
   nv21.setRange(0, count, frame.pixels);
@@ -66,6 +68,7 @@ RawCameraFrame cameraPicture(LumaFrame frame) {
     height: frame.height,
     rowStride: frame.width,
     rotationDegrees: 0,
+    pitchView: view,
     timestampMs: frame.timestampMs,
   );
 }
@@ -113,6 +116,12 @@ final class FakePoseModel implements PoseLandmarkModel {
       for (int i = 0; i < PoseLandmarkIndex.count; i++) at(0.5, 0.5),
     ];
     landmarks[PoseLandmarkIndex.nose] = at(0.5, 0.15);
+    landmarks[PoseLandmarkIndex.leftShoulder] = at(0.43, 0.28);
+    landmarks[PoseLandmarkIndex.rightShoulder] = at(0.57, 0.28);
+    landmarks[PoseLandmarkIndex.leftKnee] = at(0.46, 0.72);
+    landmarks[PoseLandmarkIndex.rightKnee] = at(0.54, 0.72);
+    landmarks[PoseLandmarkIndex.leftFootIndex] = at(0.47, 0.95);
+    landmarks[PoseLandmarkIndex.rightFootIndex] = at(0.53, 0.95);
     landmarks[PoseLandmarkIndex.leftHip] = at(0.45, 0.5);
     landmarks[PoseLandmarkIndex.rightHip] = at(0.55, 0.5);
     landmarks[PoseLandmarkIndex.leftAnkle] = at(0.47, 0.95);
@@ -145,6 +154,7 @@ final class Harness {
   static Future<Harness> start({
     bool wicketMarked = true,
     FakePoseModel? pose,
+    Future<void> Function(LiveVisionSession)? onCameraReady,
     LiveInputs? inputs,
   }) async {
     final VisionWorker worker = await VisionWorker.start();
@@ -153,6 +163,7 @@ final class Harness {
     final LiveVisionSession session = LiveVisionSession(
       worker: worker,
       poseEstimator: BatterPoseEstimator(model),
+      onCameraReady: onCameraReady,
       inputs: wicketMarked ? base.copyWith(wicket: markedWicket()) : base,
       uiIntervalMs: 0,
       poseIntervalMs: 100,
@@ -162,8 +173,8 @@ final class Harness {
 
   /// Hands one picture to the session and waits until the worker has answered it, so that no
   /// picture is dropped.
-  Future<void> feed(LumaFrame frame) async {
-    session.onFrame(cameraPicture(frame));
+  Future<void> feed(LumaFrame frame, {PitchView? view}) async {
+    session.onFrame(cameraPicture(frame, view: view));
     _handedOver += 1;
     while (session.current.framesAnalysed < _handedOver) {
       await session.status.first.timeout(const Duration(seconds: 20));
@@ -198,7 +209,11 @@ Future<Harness> startHarness({
   FakePoseModel? pose,
   LiveInputs? inputs,
 }) async {
-  final Harness harness = await Harness.start(wicketMarked: wicketMarked, pose: pose, inputs: inputs);
+  final Harness harness = await Harness.start(
+    wicketMarked: wicketMarked,
+    pose: pose,
+    inputs: inputs,
+  );
   addTearDown(harness.close);
   return harness;
 }
@@ -226,7 +241,11 @@ void main() {
       for (final LiveWatchState state in LiveWatchState.values) {
         final bool expected = state == LiveWatchState.watching || state == LiveWatchState.tracking;
 
-        expect(const LiveSessionStatus().copyWith(watch: state).isWatching, expected, reason: '$state');
+        expect(
+          const LiveSessionStatus().copyWith(watch: state).isWatching,
+          expected,
+          reason: '$state',
+        );
       }
     });
 
@@ -262,24 +281,79 @@ void main() {
   });
 
   group('LiveVisionSession (on a real worker)', () {
-    test('learns the scene, then watches, and reports the picture size and the camera speed', () async {
-      final Harness harness = await startHarness();
-
-      await harness.feedAll(30, (int i) => scenePicture(i, ballAt: 1000));
-
-      final LiveSessionStatus status = harness.session.current;
-      expect(status.watch, LiveWatchState.watching);
-      expect(status.isWatching, isTrue);
-      expect(status.pictureWidth, SyntheticScene.width);
-      expect(status.pictureHeight, SyntheticScene.height);
-      expect(status.fps, closeTo(30, 2));
-      expect(status.framesAnalysed, 30);
-      expect(status.framesDropped, 0);
-      expect(status.deliveries, 0);
-      expect(status.sceneChanged, isFalse);
-      expect(harness.results, isEmpty);
-      expect(harness.statuses.first.watch, LiveWatchState.learning);
+    test('mic waits for a scoring frame with an active striker and edge review', () async {
+      final base = makeLiveInputs();
+      final starts = <int>[];
+      final h = await Harness.start(
+        inputs: base,
+        onCameraReady: (active) async {
+          starts.add(active.currentTimestampMs);
+        },
+      );
+      addTearDown(h.close);
+      LiveInputs options(String? id, bool edge) => LiveInputs(
+        policy: base.policy,
+        rules: UmpiringRuleConfig(edgeReviewEnabled: edge),
+        batsmanHeightM: base.batsmanHeightM,
+        ballKind: base.ballKind,
+        strikerId: id,
+        trackDeliveries: false,
+      );
+      h.session.updateInputs(options(null, true));
+      await h.feed(scenePicture(0));
+      h.session.updateInputs(options('striker', false));
+      await h.feed(scenePicture(1));
+      h.session.updateInputs(options('striker', true));
+      expect(starts, isEmpty);
+      await h.feed(scenePicture(2));
+      await h.feed(scenePicture(3));
+      expect(starts, hasLength(1));
     });
+
+    test(
+      'wicket setup samples frames while delivery tracking is off and resets on relearn',
+      () async {
+        final h = await startHarness(inputs: makeLiveInputs().copyWith(trackDeliveries: false));
+        const view = PitchView(
+          cameraId: 'rear',
+          focal: 2,
+          aspect: 180 / 320,
+          tilt: 0,
+          roll: 0,
+          heightPx: 320,
+        );
+        for (int i = 0; i < 50; i++) {
+          await h.feed(scenePicture(i, ballAt: 1000), view: view);
+        }
+        expect(h.session.current.poseSeen, isTrue);
+        final guide = h.session.current.pitchGuide;
+        expect(guide.estimate(heightCm: 170, behindFeet: 0), isNotNull, reason: guide.message);
+        h.session.relearn();
+        expect(h.session.current.pitchGuide.scale, isNull);
+        expect(h.results, isEmpty);
+      },
+    );
+    test(
+      'learns the scene, then watches, and reports the picture size and the camera speed',
+      () async {
+        final Harness harness = await startHarness();
+
+        await harness.feedAll(30, (int i) => scenePicture(i, ballAt: 1000));
+
+        final LiveSessionStatus status = harness.session.current;
+        expect(status.watch, LiveWatchState.watching);
+        expect(status.isWatching, isTrue);
+        expect(status.pictureWidth, SyntheticScene.width);
+        expect(status.pictureHeight, SyntheticScene.height);
+        expect(status.fps, closeTo(30, 2));
+        expect(status.framesAnalysed, 30);
+        expect(status.framesDropped, 0);
+        expect(status.deliveries, 0);
+        expect(status.sceneChanged, isFalse);
+        expect(harness.results, isEmpty);
+        expect(harness.statuses.first.watch, LiveWatchState.learning);
+      },
+    );
 
     test('follows a delivery and hands over one result with its replay', () async {
       final Harness harness = await startHarness();
@@ -297,10 +371,31 @@ void main() {
       expect(harness.session.current.deliveries, 1);
 
       // What the overlay showed while it happened.
-      expect(harness.statuses.any((LiveSessionStatus s) => s.watch == LiveWatchState.tracking), isTrue);
+      expect(
+        harness.statuses.any((LiveSessionStatus s) => s.watch == LiveWatchState.tracking),
+        isTrue,
+      );
       expect(harness.statuses.any((LiveSessionStatus s) => s.candidates.isNotEmpty), isTrue);
       expect(harness.statuses.any((LiveSessionStatus s) => s.trail.length >= 3), isTrue);
       expect(harness.statuses.last.watch, LiveWatchState.cooldown);
+    });
+
+    test('manual review only includes armed frames and never invents a track', () async {
+      final harness = await startHarness();
+      final session = harness.session;
+      session.updateInputs(session.inputs.copyWith(trackDeliveries: false));
+      await harness.feedAll(15, (i) => scenePicture(i, ballAt: 1000));
+      session.updateInputs(session.inputs.copyWith(trackDeliveries: true));
+      await harness.feedAll(20, (i) => scenePicture(15 + i, ballAt: 1000));
+      session.requestRecentFrames();
+      await harness.waitForResults(1);
+      final result = harness.results.single;
+      final reader = ReplayReader.parse(result.replay!);
+      expect(reader.frameCount, inInclusiveRange(2, 20));
+      expect(result.analysis.trajectory, isEmpty);
+      expect(result.analysis.decisions.every((d) => d.isInconclusive), isTrue);
+      expect(result.analysis.speed, isNull);
+      expect(result.meta.track, isEmpty);
     });
 
     test('puts the replay and what was concluded into one file', () async {
@@ -389,18 +484,21 @@ void main() {
       expect(status.watch, LiveWatchState.watching);
     });
 
-    test('still hands over the delivery when the batter could not be measured, and says so', () async {
-      final FakePoseModel broken = FakePoseModel()..failure = StateError('model broke');
-      final Harness harness = await startHarness(pose: broken);
+    test(
+      'still hands over the delivery when the batter could not be measured, and says so',
+      () async {
+        final FakePoseModel broken = FakePoseModel()..failure = StateError('model broke');
+        final Harness harness = await startHarness(pose: broken);
 
-      await harness.feedAll(64, scenePicture);
-      await harness.waitForResults(1);
+        await harness.feedAll(64, scenePicture);
+        await harness.waitForResults(1);
 
-      final LiveDeliveryResult result = harness.results.single;
-      expect(result.analysis.poses, isEmpty);
-      expect(result.analysis.notes, contains('The batter was not visible enough to measure.'));
-      expect(result.capture.isUsable, isTrue);
-    });
+        final LiveDeliveryResult result = harness.results.single;
+        expect(result.analysis.poses, isEmpty);
+        expect(result.analysis.notes, contains('The batter was not visible enough to measure.'));
+        expect(result.capture.isUsable, isTrue);
+      },
+    );
 
     test('uses the match facts it was given last for the next delivery', () async {
       final Harness harness = await startHarness();
@@ -440,7 +538,12 @@ void main() {
       await harness.feedAll(64, (int i) => scenePicture(i, ballAt: 1000, brightenAt: 20));
 
       final LiveSessionStatus status = harness.session.current;
-      expect(harness.statuses.any((LiveSessionStatus s) => s.watch == LiveWatchState.learning && s.sceneChanged), isTrue);
+      expect(
+        harness.statuses.any(
+          (LiveSessionStatus s) => s.watch == LiveWatchState.learning && s.sceneChanged,
+        ),
+        isTrue,
+      );
       expect(status.sceneChanged, isTrue);
       // It learned the new picture and is watching again, but waits for the person to say that
       // the stumps are still where they were marked.
@@ -470,10 +573,7 @@ void main() {
     test('still follows a delivery after the picture changed', () async {
       final Harness harness = await startHarness();
 
-      await harness.feedAll(
-        110,
-        (int i) => scenePicture(i, ballAt: 44, brightenAt: 20),
-      );
+      await harness.feedAll(110, (int i) => scenePicture(i, ballAt: 44, brightenAt: 20));
       await harness.waitForResults(1);
 
       expect(harness.results.single.capture.isUsable, isTrue);

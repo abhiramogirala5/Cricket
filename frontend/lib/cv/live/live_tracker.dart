@@ -84,23 +84,23 @@ final class LiveTrackerConfig extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        minPoints,
-        minQuality,
-        maxShrinkRatio,
-        minPathLength,
-        minDeliverySpeed,
-        maxDirectionReversals,
-        maxBallDiameter,
-        endQuietMs,
-        maxDeliveryMs,
-        cooldownMs,
-        preRollMs,
-        postRollMs,
-        replayBudgetBytes,
-        maxReplayFrames,
-        detector,
-        tracker,
-      ];
+    minPoints,
+    minQuality,
+    maxShrinkRatio,
+    minPathLength,
+    minDeliverySpeed,
+    maxDirectionReversals,
+    maxBallDiameter,
+    endQuietMs,
+    maxDeliveryMs,
+    cooldownMs,
+    preRollMs,
+    postRollMs,
+    replayBudgetBytes,
+    maxReplayFrames,
+    detector,
+    tracker,
+  ];
 }
 
 /// What the tracker is doing right now.
@@ -206,9 +206,9 @@ final class LiveFrameReport {
 /// Flutter, so it is tested on any machine.
 final class LiveTracker {
   LiveTracker({this.config = const LiveTrackerConfig(), double nominalFps = 30})
-      : _detector = MotionBallDetector(config: config.detector),
-        _tracker = MultiBallTracker(config: config.tracker),
-        _clock = FrameClock(nominalIntervalMs: 1000 / nominalFps);
+    : _detector = MotionBallDetector(config: config.detector),
+      _tracker = MultiBallTracker(config: config.tracker),
+      _clock = FrameClock(nominalIntervalMs: 1000 / nominalFps);
 
   /// A path must have moved at least this far (picture units) to be drawn as the ball's trail.
   static const double _minTrailPath = 0.02;
@@ -269,7 +269,7 @@ final class LiveTracker {
   }
 
   /// Processes the next picture. [frame] carries the raw arrival time of the picture.
-  LiveFrameReport process(LumaFrame frame) {
+  LiveFrameReport process(LumaFrame frame, {double Function(BallObservation)? appearance}) {
     final int time = _clock.regularise(frame.timestampMs);
     if (_needsArmClear) {
       _needsArmClear = false;
@@ -292,7 +292,11 @@ final class LiveTracker {
     _height = frame.height;
     _store(clocked);
 
-    final MotionDetection detection = _detector.process(clocked);
+    final MotionDetection detection = _detector.process(
+      clocked,
+      recover: _tracker.canRecover,
+      appearance: deliveryTrackingEnabled ? appearance : null,
+    );
     if (detection.state != BackgroundState.ok) {
       if (detection.state == BackgroundState.restarted) {
         _tracker.clearPaths();
@@ -315,7 +319,7 @@ final class LiveTracker {
     int gap = (2.2 * _clock.periodMs).round();
     gap = gap < 100 ? 100 : (gap > 400 ? 400 : gap);
     _tracker.gapMs = gap;
-    _tracker.step(time, detection.candidates);
+    _tracker.step(time, detection.candidates, recovery: detection.recovery);
 
     LiveDeliveryCapture? capture;
     switch (_state) {
@@ -342,6 +346,30 @@ final class LiveTracker {
     return _report(time, detection, _trail(), capture);
   }
 
+  /// A manual review contains camera frames and deliberately has no inferred path.
+  LiveDeliveryCapture? recentFrames() {
+    if (!_deliveryTrackingEnabled || _needsArmClear || _ring == null) return null;
+    final frames = _ring!.window(_armedAtMs, 0x7fffffffffffffff);
+    if (frames.length < 2) return null;
+    final end = frames.last.timestampMs;
+    final times = [
+      for (final frame in frames)
+        if (frame.timestampMs >= end - 3000) frame.timestampMs,
+    ];
+    if (times.length < 2) return null;
+    return LiveDeliveryCapture(
+      observations: const <BallObservation>[],
+      frameTimesMs: times,
+      aspectRatio: _width / _height,
+      framesProcessed: times.length,
+      frameWidth: _width,
+      frameHeight: _height,
+      trackQuality: 0,
+      startMs: times.first,
+      endMs: end,
+    );
+  }
+
   /// Packs the pictures around [capture] into a replay file, or null when no picture is stored.
   ///
   /// Call it right after the frame that produced the capture: the ring is overwritten by later
@@ -352,7 +380,7 @@ final class LiveTracker {
       return null;
     }
     final List<LumaFrame> frames = ring.window(
-      capture.startMs - config.preRollMs,
+      capture.observations.isEmpty ? capture.startMs : capture.startMs - config.preRollMs,
       capture.endMs + config.postRollMs,
     );
     if (frames.isEmpty) {
@@ -418,7 +446,11 @@ final class LiveTracker {
     // the initial detections so one blurred release frame does not skew the shrink ratio.
     final double startDiameter;
     if (observations.length >= 3 && observations[1].diameter > 0 && observations[2].diameter > 0) {
-      final List<double> init = <double>[first.diameter, observations[1].diameter, observations[2].diameter]..sort();
+      final List<double> init = <double>[
+        first.diameter,
+        observations[1].diameter,
+        observations[2].diameter,
+      ]..sort();
       startDiameter = init[1];
     } else {
       startDiameter = first.diameter;
@@ -429,6 +461,13 @@ final class LiveTracker {
         minPostReleaseDiameter = observations[i].diameter;
       }
     }
+    // A single speck at the end of a player track cannot be treated as
+    // a shrinking ball. Require repeated, mutually consistent observations.
+    final smaller = observations
+        .skip(2)
+        .where((p) => p.diameter > 0 && p.diameter <= startDiameter * config.maxShrinkRatio)
+        .length;
+    if (smaller < math.min(3, observations.length ~/ 3)) return false;
     if (minPostReleaseDiameter / startDiameter > config.maxShrinkRatio) {
       return false;
     }
@@ -471,6 +510,22 @@ final class LiveTracker {
     if (path <= 0 || netDisplacement / path < 0.60) {
       return false;
     }
+    // A stationary player followed by a jump to a different player can pass
+    // the net speed and shrink checks. Require movement across several frames.
+    double largestStep = 0;
+    int movingSteps = 0;
+    for (int i = 1; i < observations.length; i++) {
+      final previous = observations[i - 1];
+      final current = observations[i];
+      final step = current.position.distanceTo(previous.position);
+      largestStep = math.max(largestStep, step);
+      final minStep = math.max(0.002, 0.15 * math.min(previous.diameter, current.diameter));
+      if (step >= minStep) movingSteps++;
+    }
+    if (largestStep > 0.55 * path || movingSteps < 3 || movingSteps * 2 < observations.length - 1) {
+      return false;
+    }
+    if (!coherentFlight(observations, _height == 0 ? 1.0 : _width / _height)) return false;
     // Reject physiological hand shake & tremor: handheld tremor oscillates back and forth
     // horizontally from the start, whereas a bowled ball travels unidirectionally toward the
     // batter before any bat/pad deflection.
@@ -490,6 +545,35 @@ final class LiveTracker {
       return false;
     }
     return true;
+  }
+
+  /// Local constant-velocity residuals at actual capture times, measured in
+  /// observed diameters. Allow isolated turns at bounce or contact, never a
+  /// string of jumps between unrelated players.
+  static bool coherentFlight(List<BallObservation> points, double aspect) {
+    if (points.length < 3) return false;
+    int erratic = 0;
+    int contiguous = 0;
+    int longest = 0;
+    for (int i = 1; i < points.length - 1; i++) {
+      final a = points[i - 1], b = points[i], c = points[i + 1];
+      if (a.timestampMs >= b.timestampMs || b.timestampMs >= c.timestampMs) return false;
+      final fraction = (b.timestampMs - a.timestampMs) / (c.timestampMs - a.timestampMs);
+      final dx = (b.x - a.x - fraction * (c.x - a.x)) * aspect;
+      final dy = b.y - a.y - fraction * (c.y - a.y);
+      final d = math.max(0.002, (a.diameter + b.diameter + c.diameter) / 3);
+      final error = math.sqrt(dx * dx + dy * dy) / d;
+      if (error > 4.0) return false;
+      if (error > 0.85) {
+        erratic++;
+        contiguous = 0;
+      } else {
+        contiguous++;
+        longest = math.max(longest, contiguous);
+      }
+    }
+    return longest >= math.min(3, points.length - 2) &&
+        erratic <= math.max(1, (points.length - 2) ~/ 5);
   }
 
   /// How far the ball travelled across the picture along [observations] (picture units).

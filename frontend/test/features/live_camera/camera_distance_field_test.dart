@@ -35,7 +35,7 @@ void main() {
 
     expect(find.text('How far is the phone from the batter?'), findsOneWidget);
     expect(find.text('Distance in feet'), findsOneWidget);
-    expect(find.textContaining('heel to toe'), findsOneWidget);
+    expect(find.textContaining('tape measure'), findsOneWidget);
     expect(find.textContaining('no speed is shown'), findsOneWidget);
   });
 
@@ -69,25 +69,12 @@ void main() {
     expect(find.textContaining('please'), findsNothing);
   });
 
-  testWidgets('shows auto-calculated badge when distance is auto-derived', (tester) async {
-    final TextEditingController controller = TextEditingController(text: '36');
+  testWidgets('leaves calibration blank until a distance is supplied', (tester) async {
+    final controller = TextEditingController();
     addTearDown(controller.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: CameraDistanceField(
-            controller: controller,
-            entry: parseDistanceFeet('36'),
-            onChanged: (String _) {},
-            isAutoCalculated: true,
-          ),
-        ),
-      ),
-    );
-
-    expect(find.text('Auto-calculated'), findsOneWidget);
-    expect(find.textContaining('wicket optical height'), findsOneWidget);
+    await show(tester, controller: controller);
+    expect(controller.text, isEmpty);
+    expect(find.byType(ActionChip), findsNothing);
   });
 
   group('estimateDistanceFeetFromWicket & smartWicketCorners', () {
@@ -123,7 +110,10 @@ void main() {
         Point2D(0.55, 0.60),
         Point2D(0.45, 0.60),
       ];
-      final double feetStumps = estimateDistanceFeetFromWicket(corners, family: WicketFamily.traditionalStumps);
+      final double feetStumps = estimateDistanceFeetFromWicket(
+        corners,
+        family: WicketFamily.traditionalStumps,
+      );
       final double feetChair = estimateDistanceFeetFromWicket(corners, family: WicketFamily.chair);
       expect(feetChair, greaterThan(feetStumps));
     });
@@ -171,4 +161,3 @@ void main() {
     });
   });
 }
-

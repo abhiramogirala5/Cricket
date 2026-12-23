@@ -165,19 +165,16 @@ final class DevicePolicy extends Equatable {
 
   /// The policy of the live camera engine for a phone of class [profile].
   ///
-  /// The live engine does its own light-weight tracking (no trained models), so what a phone may do
-  /// no longer depends on the weight of a model. Every phone that can run it gets the same
-  /// checks; only a phone classified as "score only" (too few processor cores to keep up with the
-  /// camera) stays without the assistant. The camera is asked for 30 pictures a second on every
-  /// phone: that is what the tracker is tuned for, and what has been measured to be affordable.
-  factory DevicePolicy.live(DeviceProfile profile) {
+  /// Request high frame rates only when explicitly enabled on a capable phone.
+  factory DevicePolicy.live(DeviceProfile profile, {bool fast = false}) {
+    final fps = fast && (profile == DeviceProfile.high || profile == DeviceProfile.mid) ? 60 : 30;
     if (profile == DeviceProfile.scoreOnly) {
       return DevicePolicy.forProfile(profile);
     }
     return DevicePolicy(
       profile: profile,
-      cameraFps: 30,
-      ballDetectorFps: 30,
+      cameraFps: fps,
+      ballDetectorFps: fps,
       poseFps: profile == DeviceProfile.high ? 6 : 4,
       uiUpdatesPerSecond: 15,
       ballHistorySeconds: 4,
@@ -188,7 +185,7 @@ final class DevicePolicy extends Equatable {
       // A speed is measured from how fast the ball shrinks and needs the phone-to-batter distance
       // that the umpire enters; without it the interpreter shows none (see `estimateDepthSpeed`).
       speed: SpeedMode.ifCalibrated,
-      wideNoBall: WideNoBallMode.enabled,
+      wideNoBall: WideNoBallMode.reviewOnly,
       reviewAssist: ReviewAssistMode.review,
       replay: ReplayMode.enabled,
     );
@@ -271,19 +268,19 @@ final class DevicePolicy extends Equatable {
 
   @override
   List<Object?> get props => <Object?>[
-        profile,
-        cameraFps,
-        ballDetectorFps,
-        poseFps,
-        uiUpdatesPerSecond,
-        ballHistorySeconds,
-        modelFrameWidth,
-        minTrackPointsForReview,
-        sceneScan,
-        opticalFlow,
-        speed,
-        wideNoBall,
-        reviewAssist,
-        replay,
-      ];
+    profile,
+    cameraFps,
+    ballDetectorFps,
+    poseFps,
+    uiUpdatesPerSecond,
+    ballHistorySeconds,
+    modelFrameWidth,
+    minTrackPointsForReview,
+    sceneScan,
+    opticalFlow,
+    speed,
+    wideNoBall,
+    reviewAssist,
+    replay,
+  ];
 }

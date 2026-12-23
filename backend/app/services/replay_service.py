@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from sqlalchemy import func, select
@@ -24,6 +25,16 @@ from app.schemas.replay import (
 from app.services.storage import ObjectStorage, SignedUpload, StorageError
 
 _STORAGE_DOWN = "The replay storage is temporarily unavailable. Try again in a moment."
+logger = logging.getLogger(__name__)
+
+
+async def remove_files(storage: ObjectStorage, paths: list[str]) -> None:
+    """Best-effort bucket cleanup after the owning rows have been deleted."""
+    for path in paths:
+        try:
+            await storage.delete(path)
+        except StorageError:
+            logger.warning("a deleted replay could not be removed from storage: %s", path)
 
 
 def storage_path_for(owner_id: uuid.UUID, match_id: uuid.UUID, clip_id: uuid.UUID) -> str:

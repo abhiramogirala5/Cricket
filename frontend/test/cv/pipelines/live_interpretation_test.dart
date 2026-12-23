@@ -11,6 +11,7 @@ import 'package:gully_umpire/cv/rules/umpiring_rules.dart';
 import 'package:gully_umpire/cv/scene/scan_readiness.dart';
 import 'package:gully_umpire/cv/util/length_units.dart';
 import 'package:gully_umpire/domain/decisions/decision_status.dart';
+import 'package:gully_umpire/domain/decisions/wicket_family.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision.dart';
 import 'package:gully_umpire/domain/decisions/delivery_decision_type.dart';
 
@@ -73,7 +74,11 @@ void main() {
   });
 
   group('assessHeightNoBall with a stated uncertainty', () {
-    HeightNoBallAssessment assess({double? uncertaintyM, double height = 1.0, bool bounced = false}) {
+    HeightNoBallAssessment assess({
+      double? uncertaintyM,
+      double height = 1.0,
+      bool bounced = false,
+    }) {
       return assessHeightNoBall(
         ballHeightM: height,
         batsmanHeightM: 1.7,
@@ -111,37 +116,43 @@ void main() {
   });
 
   group('interpretDelivery with the live settings', () {
-    test('a ball that bounced and rose to about 0.9 m is a legal height, called with confidence', () async {
-      final DeliveryAnalysis analysis = await interpret(flight());
+    test(
+      'a ball that bounced and rose to about 0.9 m is a legal height, called with confidence',
+      () async {
+        final DeliveryAnalysis analysis = await interpret(flight());
 
-      expect(analysis.arrivalMs, closeTo(flightArrivalMs, 2));
-      expect(analysis.bounced, isTrue);
-      expect(analysis.bounceMs, 697);
-      expect(analysis.ballHeightM, closeTo(0.906, 0.01));
-      expect(analysis.ballLateralM, closeTo(0, 1e-6));
-      expect(analysis.plane, isNotNull);
-      expect(analysis.isMock, isFalse);
-      expect(analysis.modelVersion, 'test-1');
-      final DeliveryDecision height = decisionOf(analysis, DeliveryDecisionType.noBallHeight);
-      expect(height.automatedResult, 'LEGAL');
-      expect(height.confidence, closeTo(0.9, 1e-6));
-      expect(height.status, DecisionStatus.autoCall);
-      final DeliveryDecision wide = decisionOf(analysis, DeliveryDecisionType.wide);
-      expect(wide.automatedResult, 'NOT_WIDE');
-      expect(wide.status, DecisionStatus.autoCall);
-    });
+        expect(analysis.arrivalMs, closeTo(flightArrivalMs, 2));
+        expect(analysis.bounced, isTrue);
+        expect(analysis.bounceMs, 697);
+        expect(analysis.ballHeightM, closeTo(0.906, 0.01));
+        expect(analysis.ballLateralM, closeTo(0, 1e-6));
+        expect(analysis.plane, isNotNull);
+        expect(analysis.isMock, isFalse);
+        expect(analysis.modelVersion, 'test-1');
+        final DeliveryDecision height = decisionOf(analysis, DeliveryDecisionType.noBallHeight);
+        expect(height.automatedResult, 'LEGAL');
+        expect(height.confidence, closeTo(0.9, 1e-6));
+        expect(height.status, DecisionStatus.reviewRecommended);
+        final DeliveryDecision wide = decisionOf(analysis, DeliveryDecisionType.wide);
+        expect(wide.automatedResult, 'NOT_WIDE');
+        expect(wide.status, DecisionStatus.reviewRecommended);
+      },
+    );
 
-    test('a full toss seen from the start is a no-ball, but close to the waist so not a sure one', () async {
-      final DeliveryAnalysis analysis = await interpret(flight(startMs: 200, bounce: false));
+    test(
+      'a full toss seen from the start is a no-ball, but close to the waist so not a sure one',
+      () async {
+        final DeliveryAnalysis analysis = await interpret(flight(startMs: 200, bounce: false));
 
-      expect(analysis.bounced, isFalse);
-      expect(analysis.ballHeightM, closeTo(0.9917, 0.01));
-      final DeliveryDecision height = decisionOf(analysis, DeliveryDecisionType.noBallHeight);
-      expect(height.automatedResult, 'NO_BALL');
-      // 0.9 * (0.5 + 0.5 * 0.0567 / 0.30)
-      expect(height.confidence, closeTo(0.535, 0.02));
-      expect(height.status, DecisionStatus.inconclusive);
-    });
+        expect(analysis.bounced, isFalse);
+        expect(analysis.ballHeightM, closeTo(0.9917, 0.01));
+        final DeliveryDecision height = decisionOf(analysis, DeliveryDecisionType.noBallHeight);
+        expect(height.automatedResult, 'INCONCLUSIVE');
+        // 0.9 * (0.5 + 0.5 * 0.0567 / 0.30)
+        expect(height.confidence, closeTo(0.535, 0.02));
+        expect(height.status, DecisionStatus.inconclusive);
+      },
+    );
 
     test('with the older settings the same flight is called with more confidence', () async {
       final DeliveryAnalysis live = await interpret(flight(startMs: 200, bounce: false));
@@ -151,7 +162,10 @@ void main() {
       );
 
       final double liveConfidence = decisionOf(live, DeliveryDecisionType.noBallHeight).confidence;
-      final double olderConfidence = decisionOf(older, DeliveryDecisionType.noBallHeight).confidence;
+      final double olderConfidence = decisionOf(
+        older,
+        DeliveryDecisionType.noBallHeight,
+      ).confidence;
 
       // 0.9 * (0.5 + 0.5 * 0.0567 / 0.17)
       expect(olderConfidence, closeTo(0.6, 0.02));
@@ -174,14 +188,17 @@ void main() {
       expect(decisionOf(analysis, DeliveryDecisionType.wide).automatedResult, 'NOT_WIDE');
     });
 
-    test('the older settings would have called that same flight a full toss', () async {
+    test('a marginal full toss stays inconclusive even with older uncertainty settings', () async {
       final DeliveryAnalysis analysis = await interpret(
         flight(bounce: false),
         config: const DeliveryPipelineConfig(ballDiameterM: ballDiameterM),
       );
 
       expect(analysis.bounced, isFalse);
-      expect(decisionOf(analysis, DeliveryDecisionType.noBallHeight).automatedResult, 'NO_BALL');
+      expect(
+        decisionOf(analysis, DeliveryDecisionType.noBallHeight).automatedResult,
+        'INCONCLUSIVE',
+      );
     });
 
     test('the check of the start of the track can be tuned', () async {
@@ -199,8 +216,16 @@ void main() {
       final DeliveryAnalysis withStrict = await interpret(early, config: strict);
       final DeliveryAnalysis withLenient = await interpret(early, config: lenient);
 
-      expect(decisionOf(withStrict, DeliveryDecisionType.noBallHeight).automatedResult, 'INCONCLUSIVE');
-      expect(decisionOf(withLenient, DeliveryDecisionType.noBallHeight).automatedResult, 'NO_BALL');
+      expect(
+        decisionOf(withStrict, DeliveryDecisionType.noBallHeight).automatedResult,
+        'INCONCLUSIVE',
+      );
+      expect(withLenient.bounced, isFalse);
+      expect(withStrict.bounced, isNull);
+      expect(
+        decisionOf(withLenient, DeliveryDecisionType.noBallHeight).automatedResult,
+        'INCONCLUSIVE',
+      );
     });
 
     test('a bounce that was seen is never doubted because the track started late', () async {
@@ -241,17 +266,21 @@ void main() {
       return analysis.notes.any((String note) => note.contains(part));
     }
 
-    test('a path with no sudden change near the batter gets no edge or LBW, and the notes say so', () async {
-      // The flight is a smooth path after the bounce, so there is nothing that looks like a contact.
-      final DeliveryAnalysis analysis = await interpretWithReviews(flight());
+    test(
+      'a path with no sudden change near the batter gets no edge or LBW, and the notes say so',
+      () async {
+        // The flight is a smooth path after the bounce, so there is nothing that looks like a contact.
+        final DeliveryAnalysis analysis = await interpretWithReviews(flight());
 
-      final Iterable<DeliveryDecisionType> types =
-          analysis.decisions.map((DeliveryDecision d) => d.type);
-      expect(types, isNot(contains(DeliveryDecisionType.edge)));
-      expect(types, isNot(contains(DeliveryDecisionType.lbw)));
-      expect(hasNote(analysis, 'No sudden change in the ball'), isTrue);
-      expect(hasNote(analysis, 'not a verdict'), isTrue);
-    });
+        final Iterable<DeliveryDecisionType> types = analysis.decisions.map(
+          (DeliveryDecision d) => d.type,
+        );
+        expect(types, isNot(contains(DeliveryDecisionType.edge)));
+        expect(types, isNot(contains(DeliveryDecisionType.lbw)));
+        expect(hasNote(analysis, 'No sudden change in the ball'), isTrue);
+        expect(hasNote(analysis, 'not a verdict'), isTrue);
+      },
+    );
 
     test('says nothing about edge or LBW when those checks are switched off', () async {
       final DeliveryAnalysis analysis = await interpretWithReviews(flight(), reviews: false);
@@ -312,18 +341,24 @@ void main() {
       expect(hasNote(analysis, 'No ball speed'), isFalse);
     });
 
-    test('a longer distance means a faster ball (the batter looks the same size, so he is further)', () async {
-      final DeliveryAnalysis near = await interpretAt(flight(), distanceM: feetToMetres(40));
-      final DeliveryAnalysis far = await interpretAt(flight(), distanceM: feetToMetres(60));
+    test(
+      'a longer distance means a faster ball (the batter looks the same size, so he is further)',
+      () async {
+        final DeliveryAnalysis near = await interpretAt(flight(), distanceM: feetToMetres(40));
+        final DeliveryAnalysis far = await interpretAt(flight(), distanceM: feetToMetres(60));
 
-      expect(far.speed!.kmph, greaterThan(near.speed!.kmph));
-    });
+        expect(far.speed!.kmph, greaterThan(near.speed!.kmph));
+      },
+    );
 
     test('shows no speed, and says why, when no distance was entered', () async {
       final DeliveryAnalysis analysis = await interpretAt(flight());
 
       expect(analysis.speed, isNull);
-      expect(hasNote(analysis, 'No ball speed: enter how far the phone is from the batter'), isTrue);
+      expect(
+        hasNote(analysis, 'No ball speed: enter how far the phone is from the batter'),
+        isTrue,
+      );
     });
 
     test('shows no speed, and says why, when the entered distance cannot be right', () async {
@@ -335,8 +370,10 @@ void main() {
 
     test('shows no speed when it is not known whether the ball bounced', () async {
       // First seen too far down the pitch: "no bounce" cannot be said, so neither can a speed.
-      final DeliveryAnalysis analysis =
-          await interpretAt(flight(bounce: false), distanceM: feetToMetres(40));
+      final DeliveryAnalysis analysis = await interpretAt(
+        flight(bounce: false),
+        distanceM: feetToMetres(40),
+      );
 
       expect(analysis.bounced, isNull);
       expect(analysis.speed, isNull);
@@ -382,7 +419,10 @@ void main() {
       ];
     }
 
-    Future<DeliveryAnalysis> interpretWith(List<BallObservation> observations, {bool reviews = true}) {
+    Future<DeliveryAnalysis> interpretWith(
+      List<BallObservation> observations, {
+      bool reviews = true,
+    }) {
       return interpretDelivery(
         observations: observations,
         detectorRunTimes: timesOf(observations),
@@ -407,6 +447,27 @@ void main() {
       expect(analysis.contactMs, 994);
     });
 
+    test('small sustained deviation near striker prompts review without an LBW claim', () async {
+      final path = [
+        for (final o in flight())
+          BallObservation(
+            timestampMs: o.timestampMs,
+            x: o.x + (o.timestampMs > 994 ? 0.20 * (o.timestampMs - 994) / 1000 : 0),
+            y: o.y,
+            confidence: o.confidence,
+            diameter: o.diameter,
+          ),
+      ];
+      final analysis = await interpretWith(path);
+      final edge = decisionOf(analysis, DeliveryDecisionType.edge);
+      expect(edge.evidence['small_deflection'], true);
+      expect(edge.automatedResult, 'REVIEW_RECOMMENDED');
+      expect(analysis.contactMs, 994);
+      expect(analysis.decisions.any((d) => d.type == DeliveryDecisionType.lbw), false);
+      final jitter = await interpretWith([...path.take(path.length - 1), flight().last]);
+      expect(jitter.contactMs, isNull);
+    });
+
     test('gives none for a smooth path', () async {
       final DeliveryAnalysis analysis = await interpretWith(flight());
 
@@ -419,39 +480,44 @@ void main() {
       expect(analysis.contactMs, isNull);
     });
 
-    test('runs acoustic UltraEdge fallback for a faint edge without sharp visual deflection', () async {
-      final List<BallObservation> obs = flight();
-      final DeliveryAnalysis analysis = await interpretDelivery(
-        observations: obs,
-        detectorRunTimes: timesOf(obs),
-        poses: standingBatter(),
-        aspectRatio: 0.5625,
-        context: DeliveryContext(
-          policy: DevicePolicy.live(DeviceProfile.high),
-          rules: const UmpiringRuleConfig(edgeReviewEnabled: true, lbwReviewEnabled: false),
-          batsmanHeightM: batterHeightM,
-          wicket: WicketTarget(polygon: wicketOutline(), confidence: 0.9),
-        ),
-        modelVersion: 'test-1',
-        isMock: false,
-        framesProcessed: 50,
-        impulseLookup: (int fromMs, int toMs) async => <AudioImpulse>[
-          if (fromMs <= 994 && toMs >= 994)
-            const AudioImpulse(
-              timestampMs: 994,
-              peakAmplitude: 0.45,
-              spectralCentroid: 2900,
-              impulseConfidence: 0.85,
-            ),
-        ],
-        config: DeliveryPipelineConfig.live(ballDiameterM: ballDiameterM),
-      );
+    test(
+      'runs acoustic UltraEdge fallback for a faint edge without sharp visual deflection',
+      () async {
+        final List<BallObservation> obs = flight();
+        final DeliveryAnalysis analysis = await interpretDelivery(
+          observations: obs,
+          detectorRunTimes: timesOf(obs),
+          poses: standingBatter(),
+          aspectRatio: 0.5625,
+          context: DeliveryContext(
+            policy: DevicePolicy.live(DeviceProfile.high),
+            rules: const UmpiringRuleConfig(edgeReviewEnabled: true, lbwReviewEnabled: false),
+            batsmanHeightM: batterHeightM,
+            wicket: WicketTarget(polygon: wicketOutline(), confidence: 0.9),
+          ),
+          modelVersion: 'test-1',
+          isMock: false,
+          framesProcessed: 50,
+          impulseLookup: (int fromMs, int toMs) async => <AudioImpulse>[
+            if (fromMs <= 994 && toMs >= 994)
+              const AudioImpulse(
+                timestampMs: 994,
+                peakAmplitude: 0.45,
+                spectralCentroid: 2900,
+                impulseConfidence: 0.85,
+              ),
+          ],
+          config: DeliveryPipelineConfig.live(ballDiameterM: ballDiameterM),
+        );
 
-      expect(analysis.contactMs, 994);
-      final DeliveryDecision edge = decisionOf(analysis, DeliveryDecisionType.edge);
-      expect(edge.evidence['audio_available'], isTrue);
-      expect((edge.evidence['audio_score'] as num).toDouble(), greaterThan(0.5));
-    });
+        expect(analysis.contactMs, 994);
+        final DeliveryDecision edge = decisionOf(analysis, DeliveryDecisionType.edge);
+        expect(edge.evidence['audio_available'], isTrue);
+        expect(edge.evidence['sound_only'], isTrue);
+        expect(edge.automatedResult, 'REVIEW_RECOMMENDED');
+        expect((edge.evidence['audio_score'] as num).toDouble(), greaterThan(0.5));
+      },
+    );
 
     test('populates effective optical batsmanHeightM when height is not declared', () async {
       final List<BallObservation> obs = flight();
@@ -465,7 +531,11 @@ void main() {
           rules: const UmpiringRuleConfig(),
           batsmanHeightM: 1.70,
           hasDeclaredHeight: false,
-          wicket: WicketTarget(polygon: wicketOutline(), confidence: 0.9),
+          wicket: WicketTarget(
+            family: WicketFamily.traditionalStumps,
+            polygon: wicketOutline(),
+            confidence: 0.9,
+          ),
         ),
         modelVersion: 'test-1',
         isMock: false,

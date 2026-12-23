@@ -40,11 +40,14 @@ final Provider<CvMode> cvModeProvider = Provider<CvMode>((ref) {
   );
 });
 
+/// In-memory capture preference. Switching modes reopens the camera before marking.
+final fastCameraProvider = StateProvider<bool>((ref) => false);
+
 /// What this phone is allowed to do with computer vision.
 final Provider<DevicePolicy> devicePolicyProvider = Provider<DevicePolicy>((ref) {
   final DeviceProfile profile = ref.watch(deviceProfileProvider);
   if (ref.watch(cvModeProvider) == CvMode.live) {
-    return DevicePolicy.live(profile);
+    return DevicePolicy.live(profile, fast: ref.watch(fastCameraProvider));
   }
   return DevicePolicy.forProfile(profile);
 });

@@ -13,8 +13,13 @@ import 'package:gully_umpire/core/widgets/empty_state.dart';
 import 'package:gully_umpire/core/widgets/message_banner.dart';
 import 'package:gully_umpire/core/widgets/status_chip.dart';
 import 'package:gully_umpire/cv/live/replay_codec.dart';
+import 'package:gully_umpire/cv/geometry/point2d.dart';
+import 'package:gully_umpire/cv/tracking/contact_window.dart';
+import 'package:gully_umpire/cv/live/platform/cricket_detector.dart';
+import 'package:gully_umpire/cv/tracking/cricket_track.dart';
 import 'package:gully_umpire/cv/live/replay_meta.dart';
 import 'package:gully_umpire/data/replays/replay_store.dart';
+import 'package:gully_umpire/features/replay/presentation/replay_ball_trace.dart';
 import 'package:gully_umpire/features/replay/presentation/replay_overlay_painter.dart';
 import 'package:gully_umpire/features/replay/replay_geometry.dart';
 import 'package:gully_umpire/features/replay/replay_image.dart';
@@ -25,7 +30,10 @@ import 'package:gully_umpire/features/replay/replay_image.dart';
 /// The pictures are kept in a compact file on the phone (and, once uploaded, on the server), so a
 /// replay opens without a network and shows exactly what the camera measured.
 class ReplayViewerScreen extends ConsumerStatefulWidget {
-  const ReplayViewerScreen({super.key, required this.replayId});
+  const ReplayViewerScreen({super.key, required this.replayId}) : bytes = null;
+
+  const ReplayViewerScreen.imported({super.key, required Uint8List this.bytes}) : replayId = '';
+  final Uint8List? bytes;
 
   /// Id of the replay file.
   final String replayId;
@@ -51,6 +59,135 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
   bool _decoding = false;
   int? _wantedIndex;
   bool _showLines = true;
+  bool _tracing = false;
+  bool _scanning = false;
+  double _progress = 0;
+  int _scanId = 0;
+  String? _scanNote;
+  Map<int, Offset> _suggestions = const {};
+  Map<int, Offset> _livePoints = const {};
+
+  final _pictureKey = GlobalKey();
+  int? _pivot;
+  ContactWindow? _comparison;
+  String? _comparisonNote;
+  void _clearComparison() {
+    _pivot = null;
+    _comparison = null;
+    _comparisonNote = null;
+  }
+
+  // Offer a jump only to an observed seven-frame run. Never guess which
+  // frame was contact or assemble a run from unrelated sources.
+  int? _nearestWindow() {
+    if (_marks.length < 7 && _suggestions.length < 7) return null;
+    final count = _reader?.frameCount ?? 0;
+    int? closest;
+    for (int i = 3; i < count - 3; i++) {
+      final range = [for (int j = i - 3; j <= i + 3; j++) j];
+      final hand = range.every(_marks.containsKey);
+      final detected =
+          !range.any(_marks.containsKey) &&
+          range.every(_suggestions.containsKey) &&
+          (!range.any(_livePoints.containsKey) || range.every(_livePoints.containsKey));
+      if ((hand || detected) &&
+          (closest == null || (i - _index).abs() < (closest - _index).abs())) {
+        closest = i;
+      }
+    }
+    return closest;
+  }
+
+  void _checkDirection() {
+    final reader = _reader;
+    if (reader == null || _scanning || _decoding) return;
+    _pause();
+    final indices = [for (int j = _index - 3; j <= _index + 3; j++) j];
+    // Do not splice hand marks with suggestions or cross camera sources.
+    final manual = indices.any(_marks.containsKey);
+    final source = manual ? _marks : _suggestions;
+    final partialLive =
+        !manual && indices.any(_livePoints.containsKey) && !indices.every(_livePoints.containsKey);
+    if (partialLive || !indices.every(source.containsKey)) {
+      setState(() {
+        _clearComparison();
+        _comparisonNote =
+            'Mark seven consecutive pictures by hand, then return to the middle one. Include three before and three after the suspected contact.';
+      });
+      return;
+    }
+    final fit = ContactWindow.fit(
+      indices.map(reader.timestampOf).toList(),
+      [for (final j in indices) Point2D(source[j]!.dx, source[j]!.dy)],
+      reader.width,
+      reader.height,
+    );
+    setState(() {
+      _pivot = fit == null ? null : _index;
+      _comparison = fit;
+      final label = manual ? 'Hand marks' : 'Model suggestions';
+      _comparisonNote = fit == null
+          ? 'Inconclusive. The timing, movement or position of the ball is too uncertain.'
+          : '$label · picture ${_index + 1} · ${fit.angle.toStringAsFixed(1)}° turn · ${fit.offsetPx.toStringAsFixed(1)} px sideways. '
+                '${fit.changed ? 'A direction change is visible.' : 'No clear break from smooth motion.'} '
+                'Dashed pink shows the incoming direction. Blue shows the next three observations. Check for bounce, camera movement and pad contact. This cannot confirm an edge.';
+    });
+  }
+
+  void _cancelScan() {
+    ++_scanId;
+    _scanning = false;
+  }
+
+  Future<void> _findBall() async {
+    final reader = _reader;
+    if (reader == null || _disposed || _scanning) return;
+    final generation = ++_scanId;
+    _pause();
+    setState(() {
+      _clearComparison();
+      _scanning = true;
+      _tracing = true;
+      _progress = 0;
+      _scanNote = null;
+      _suggestions = _livePoints;
+    });
+    final track = CricketTrack(color: false);
+    try {
+      for (int i = 0; i < reader.frameCount; i++) {
+        final frame = reader.frame(i);
+        final box = await CricketDetector.detect(frame, reader.width, reader.height);
+        if (_disposed || generation != _scanId) return;
+        track.add(reader.timestampOf(i), box, reader.width / reader.height);
+        setState(() => _progress = (i + 1) / reader.frameCount);
+      }
+      final points = track.points;
+      final results = <int, Offset>{};
+      for (int i = 0; i < reader.frameCount; i++) {
+        final observation = points[reader.timestampOf(i)];
+        if (observation != null) results[i] = Offset(observation.x, observation.y);
+      }
+      setState(() {
+        // Prefer positions observed on colour frames.
+        results.addAll(_livePoints);
+        _suggestions = results;
+        _scanNote = results.isEmpty
+            ? 'No steady track found. You can still mark the ball by hand.'
+            : 'Gold rings show possible ball positions in ${results.length} of ${reader.frameCount} frames. Gaps are left blank. Tap to mark your own points for timing.';
+      });
+      if (results.isNotEmpty) _seek(results.keys.reduce((a, b) => a < b ? a : b));
+    } on Object {
+      if (!_disposed && generation == _scanId) {
+        setState(() => _scanNote = 'Scan unavailable. Tap the ball to trace it by hand.');
+      }
+    } finally {
+      if (!_disposed && generation == _scanId) setState(() => _scanning = false);
+      unawaited(CricketDetector.release());
+    }
+  }
+
+  Map<int, Offset> _marks = const {};
+  final _history = <({int frame, Offset? old})>[];
   Timer? _timer;
   bool _disposed = false;
 
@@ -63,18 +200,21 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
   @override
   void dispose() {
     _disposed = true;
+    _cancelScan();
     _timer?.cancel();
     _image?.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    final ReplayStore? store = ref.read(replayStoreProvider);
-    Uint8List? bytes;
-    try {
-      bytes = await store?.read(widget.replayId);
-    } on Object {
-      bytes = null;
+    Uint8List? bytes = widget.bytes;
+    if (bytes == null) {
+      final ReplayStore? store = ref.read(replayStoreProvider);
+      try {
+        bytes = await store?.read(widget.replayId);
+      } on Object {
+        bytes = null;
+      }
     }
     if (_disposed) {
       return;
@@ -103,6 +243,26 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
         meta = ReplayMeta.fromJson(raw);
       } on Object {
         meta = null;
+      }
+    }
+    final saved = raw?['reviewBoxCentersV1'];
+    if (saved is List) {
+      final points = <int, Offset>{};
+      for (final row in saved.take(reader.frameCount)) {
+        if (row is! List || row.length != 3 || row[0] is! int || row[1] is! num || row[2] is! num) {
+          continue;
+        }
+        final x = (row[1] as num).toDouble(), y = (row[2] as num).toDouble();
+        final t = row[0] as int;
+        final index = reader.indexAt(t);
+        if (reader.timestampOf(index) == t && x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+          points[index] = Offset(x, y);
+        }
+      }
+      if (points.isNotEmpty) {
+        _suggestions = _livePoints = points;
+        _scanNote =
+            'Gold rings show possible ball positions from ${points.length} live camera frames.';
       }
     }
     _reader = reader;
@@ -221,7 +381,7 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Replay')),
+      appBar: AppBar(title: Text(widget.bytes == null ? 'Replay' : 'Recorded ball')),
       body: _body(context),
     );
   }
@@ -263,15 +423,33 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
             AppSpacing.xxl,
           ),
           children: <Widget>[
-            _picture(reader, meta, timestampMs),
+            KeyedSubtree(key: _pictureKey, child: _picture(reader, meta, timestampMs)),
             const SizedBox(height: AppSpacing.sm),
+            _traceControls(),
             _scrubber(reader, timestampMs),
             _controls(context, reader, meta),
             const SizedBox(height: AppSpacing.md),
-            if (meta == null)
+            if (_tracing && _marks.length >= 2) ...[
+              TraceTiming(reader: reader, frames: _marks.keys.toList()..sort()),
+              const SizedBox(height: AppSpacing.md),
+            ],
+            if (widget.bytes != null)
               const MessageBanner(
                 kind: BannerKind.info,
-                message: 'The pictures play, but the measurements that go with this replay could '
+                message:
+                    'Manual review only. Mark the ball at two known lines to estimate its average speed. Use a normal-speed recording. No pitch calibration or audio is available.',
+              )
+            else if (_tracing)
+              const MessageBanner(
+                kind: BannerKind.info,
+                message:
+                    'Your trace is for visual review only. The saved measurements and score stay unchanged.',
+              )
+            else if (meta == null)
+              const MessageBanner(
+                kind: BannerKind.info,
+                message:
+                    'The pictures play, but the measurements that go with this replay could '
                     'not be read.',
               )
             else
@@ -300,8 +478,29 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
               fit: StackFit.expand,
               children: <Widget>[
                 const ColoredBox(color: Colors.black),
-                if (image != null) RawImage(image: image, fit: BoxFit.fill),
-                if (meta != null)
+                if (image != null && _tracing)
+                  ReplayBallTrace(
+                    frame: _index,
+                    points: _marks,
+                    suggestions: _suggestions,
+                    pivot: _pivot,
+                    comparison: _comparison,
+                    image: RawImage(image: image, fit: BoxFit.fill),
+                    onMark: _playing || _scanning
+                        ? null
+                        : (position) {
+                            if (_decoding || _playing || _disposed) return;
+                            setState(() {
+                              _clearComparison();
+                              _history.add((frame: _index, old: _marks[_index]));
+                              _marks = {..._marks, _index: position};
+                            });
+                            if (_index + 1 < reader.frameCount) _seek(_index + 1);
+                          },
+                  )
+                else if (image != null)
+                  RawImage(image: image, fit: BoxFit.fill),
+                if (meta != null && !_tracing)
                   CustomPaint(
                     painter: ReplayOverlayPainter(
                       meta: meta,
@@ -314,6 +513,131 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _traceControls() {
+    final jump = _comparisonNote != null && _pivot == null && !_playing ? _nearestWindow() : null;
+    return Column(
+      children: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            TextButton.icon(
+              icon: Icon(_tracing ? Icons.visibility : Icons.gesture),
+              label: Text(
+                _tracing
+                    ? 'Original replay'
+                    : _livePoints.isEmpty
+                    ? 'Trace ball'
+                    : 'Trace ball · ${_livePoints.length} live points',
+              ),
+              onPressed: () {
+                _pause();
+                setState(() {
+                  _cancelScan();
+                  _tracing = !_tracing;
+                });
+              },
+            ),
+            if (CricketDetector.supported)
+              TextButton.icon(
+                onPressed: _scanning ? () => setState(_cancelScan) : _findBall,
+                icon: Icon(_scanning ? Icons.stop_circle_outlined : Icons.radar),
+                label: Text(
+                  _scanning
+                      ? 'Stop scan'
+                      : _suggestions.isEmpty
+                      ? 'Find ball'
+                      : 'Scan again',
+                ),
+              ),
+            if (_tracing && !_scanning) ...[
+              TextButton.icon(
+                onPressed: _checkDirection,
+                icon: const Icon(Icons.alt_route),
+                label: const Text('Check direction here'),
+              ),
+              if (_pivot != null)
+                TextButton(onPressed: () => _seek(_pivot!), child: const Text('Contact frame')),
+              if (_suggestions.isNotEmpty)
+                TextButton(
+                  onPressed: () => _seek(_suggestions.keys.reduce((a, b) => a < b ? a : b)),
+                  child: const Text('First detection'),
+                ),
+              IconButton(
+                tooltip: 'Undo mark',
+                icon: const Icon(Icons.undo),
+                onPressed: _history.isEmpty
+                    ? null
+                    : () {
+                        final edit = _history.removeLast();
+                        setState(() {
+                          _clearComparison();
+                          _marks = {..._marks}..remove(edit.frame);
+                          if (edit.old != null) _marks[edit.frame] = edit.old!;
+                        });
+                        _seek(edit.frame);
+                      },
+              ),
+              TextButton(
+                onPressed: _marks.isEmpty
+                    ? null
+                    : () {
+                        _seek(_marks.keys.reduce((a, b) => a < b ? a : b));
+                      },
+                child: Text('First mark (${_marks.length})'),
+              ),
+            ],
+          ],
+        ),
+        if (_scanning) ...[
+          LinearProgressIndicator(value: _progress),
+          Text('Checking frames on this phone · ${(_progress * 100).round()}%'),
+        ] else if (_tracing) ...[
+          if (_comparisonNote != null)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  children: [
+                    Text(_comparisonNote!),
+                    if (jump != null && jump != _index)
+                      TextButton(
+                        onPressed: () {
+                          setState(_clearComparison);
+                          _seek(jump);
+                          final preview = _pictureKey.currentContext;
+                          if (preview != null) {
+                            unawaited(
+                              Scrollable.ensureVisible(
+                                preview,
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOut,
+                              ),
+                            );
+                          }
+                        },
+                        child: Text('Go to seven visible points · picture ${jump + 1}'),
+                      ),
+                    TextButton(
+                      onPressed: () => setState(_clearComparison),
+                      child: const Text('Clear comparison'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (_scanNote != null) Text(_scanNote!, textAlign: TextAlign.center),
+          Text(
+            _playing
+                ? 'Pause to mark the ball.'
+                : 'Pinch to zoom. Tap the ball to mark and advance. Skip hidden frames with the forward button. Two marks unlock timing. Marks clear when you leave.',
+            style: Theme.of(context).textTheme.bodySmall,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ],
     );
   }
 
@@ -375,7 +699,7 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
               ),
           ],
         ),
-        if (meta != null)
+        if (meta != null && !_tracing)
           Wrap(
             spacing: AppSpacing.sm,
             alignment: WrapAlignment.center,
@@ -393,7 +717,7 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
               if (meta.contactMs != null)
                 TextButton(
                   onPressed: () => _seekToTime(meta.contactMs),
-                  child: const Text('Go to the path change'),
+                  child: const Text('Go to possible contact'),
                 ),
               TextButton(
                 onPressed: () => setState(() => _showLines = !_showLines),
@@ -440,11 +764,7 @@ class _Measurements extends StatelessWidget {
               style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: AppSpacing.sm),
-            _row(
-              context,
-              'Ball height at the batter',
-              height ?? 'Could not be worked out',
-            ),
+            _row(context, 'Ball height at the batter', height ?? 'Could not be worked out'),
             _row(context, 'Batter’s height used', metresLabel(meta.batterHeightM)),
             _row(context, 'Bounce', bounceText(meta)),
             if (pathChangeText(meta) case final String change)
@@ -458,7 +778,8 @@ class _Measurements extends StatelessWidget {
                 children: <Widget>[
                   StatusChip(label: verdict.label),
                   StatusChip(
-                    label: '${verdict.result.replaceAll('_', ' ').toLowerCase()} · '
+                    label:
+                        '${verdict.result.replaceAll('_', ' ').toLowerCase()} · '
                         '${(verdict.confidence * 100).round()}%',
                     foreground: AppColors.inkMuted,
                     background: AppColors.outline,
@@ -478,7 +799,8 @@ class _Measurements extends StatelessWidget {
             MessageBanner(
               kind: BannerKind.info,
               title: 'Judge it with your own eyes too',
-              message: 'The height comes from one camera, so it can be off by $marginText. The '
+              message:
+                  'The height comes from one camera, so it can be off by $marginText. The '
                   'lines show where the batter’s waist and shoulder were worked out to be. The '
                   'dashed line only shows which way the ball was heading in the picture: one '
                   'camera cannot tell how far away things are, so a line that crosses the stumps '

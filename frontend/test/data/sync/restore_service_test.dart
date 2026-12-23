@@ -111,6 +111,18 @@ void main() {
     await store.close();
   });
 
+  test('overlapping restores share a snapshot fetch and later calls can retry', () async {
+    api.snapshots['m1'] = snapshotOf('m1');
+    api.snapshotErrors['m1'] = const FormatException('broken data');
+    final Future<RestoreReport> first = service.restoreMissing();
+    expect(service.restoreMissing(), same(first));
+    expect((await first).matchesFailed, 1);
+    expect(api.snapshotCalls, <String>['m1']);
+    api.snapshotErrors.clear();
+    expect((await service.restoreMissing()).matchesRestored, 1);
+    expect(api.snapshotCalls, <String>['m1', 'm1']);
+  });
+
   test('an empty server restores nothing and still records that it ran', () async {
     final RestoreReport report = await service.restoreMissing();
 

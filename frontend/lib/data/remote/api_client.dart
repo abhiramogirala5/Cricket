@@ -64,7 +64,11 @@ final class ApiClient {
   final SessionKeeper _session;
   final IdGenerator _ids;
   final Dio _dio;
-  Future<void>? _refreshInFlight;
+  final Map<int, Future<void>> _refreshes = <int, Future<void>>{};
+
+  void _checkSession(int generation) {
+    if (_session.generation != generation) throw const SessionExpiredException();
+  }
 
   /// Sends a request and returns the decoded JSON body (`null` for an empty body).
   ///
@@ -76,10 +80,18 @@ final class ApiClient {
     Map<String, Object?>? query,
     bool auth = true,
   }) async {
+    final int generation = _session.generation;
+    final AuthTokens? sentTokens = _session.current?.tokens;
     _Reply reply = await _sendOnce(method, path, body: body, query: query, auth: auth);
+    if (auth) _checkSession(generation);
     if (auth && reply.statusCode == 401 && reply.errorCode == 'TOKEN_EXPIRED') {
-      await _refreshTokens();
+      // A slower 401 can arrive after another request has already rotated the token.
+      if (sentTokens == _session.current?.tokens) {
+        await _refreshTokens(generation);
+        _checkSession(generation);
+      }
       reply = await _sendOnce(method, path, body: body, query: query, auth: auth);
+      _checkSession(generation);
     }
     if (reply.isSuccess) {
       return reply.body;
@@ -168,19 +180,14 @@ final class ApiClient {
     return _Reply(status, decoded, response.headers);
   }
 
-  Future<void> _refreshTokens() {
-    final Future<void>? running = _refreshInFlight;
-    if (running != null) {
-      return running;
-    }
-    final Future<void> started = _doRefresh().whenComplete(() {
-      _refreshInFlight = null;
-    });
-    _refreshInFlight = started;
-    return started;
-  }
+  Future<void> _refreshTokens(int generation) => _refreshes.putIfAbsent(
+        generation,
+        () => _doRefresh(generation).whenComplete(() {
+          _refreshes.remove(generation);
+        }),
+      );
 
-  Future<void> _doRefresh() async {
+  Future<void> _doRefresh(int generation) async {
     final AuthTokens? tokens = _session.current?.tokens;
     if (tokens == null) {
       throw const SessionExpiredException();
@@ -191,6 +198,7 @@ final class ApiClient {
       body: <String, Object?>{'refresh_token': tokens.refreshToken},
       auth: false,
     );
+    _checkSession(generation);
     if (reply.isSuccess) {
       final Object? body = reply.body;
       if (body is! Map) {
