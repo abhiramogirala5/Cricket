@@ -126,6 +126,21 @@ void main() {
   });
 
   group('attaching to a delivery', () {
+    test('a score links only its own pending replay and survives late cleanup', () async {
+      await add('ball');
+      await database.transaction((w) => w.linkPendingReplay('ball', 'other', 'wrong'));
+      expect((await store.record('ball'))!.deliveryId, isNull);
+      await database.transaction((w) => w.linkPendingReplay('ball', 'match-1', 'd1'));
+      await database.transaction((w) => w.linkPendingReplay('ball', 'match-1', 'd2'));
+      await store.discardPending('ball');
+      expect((await store.forDelivery('d1'))?.id, 'ball');
+      expect(await store.hasFile('ball'), isTrue);
+      await add('pending');
+      await store.discardPending('pending');
+      expect(await store.record('pending'), isNull);
+      expect(File(p.join(folder.path, 'pending.gur')).existsSync(), isFalse);
+    });
+
     test('the replay is found by its delivery afterwards', () async {
       await add('r1');
       expect(await store.forDelivery('d1'), isNull);
@@ -257,6 +272,14 @@ void main() {
   });
 
   group('prune', () {
+    test('a single oversized capture cannot erase earlier recordings', () async {
+      store = makeStore(maxBytes: 10);
+      await add('earlier', bytes: bytesOf(6), deliveryId: 'd1');
+      await expectLater(add('huge', bytes: bytesOf(11)), throwsA(isA<LocalDataException>()));
+      expect(await store.read('earlier'), bytesOf(6));
+      expect(await store.record('huge'), isNull);
+    });
+
     test('a download at the storage limit cannot evict the only copy of a local replay', () async {
       store = makeStore(maxPacks: 1);
       await add('local', deliveryId: 'd1');

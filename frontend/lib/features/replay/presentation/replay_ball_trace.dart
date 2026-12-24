@@ -10,6 +10,7 @@ class ReplayBallTrace extends StatelessWidget {
     required this.frame,
     required this.points,
     this.suggestions = const {},
+    this.guided = const {},
     this.pivot,
     this.comparison,
     required this.onMark,
@@ -19,6 +20,7 @@ class ReplayBallTrace extends StatelessWidget {
   final int frame;
   final Map<int, Offset> points;
   final Map<int, Offset> suggestions;
+  final Map<int, Offset> guided;
   final int? pivot;
   final ContactWindow? comparison;
   final ValueChanged<Offset>? onMark;
@@ -47,7 +49,14 @@ class ReplayBallTrace extends StatelessWidget {
                     );
                   },
             child: CustomPaint(
-              foregroundPainter: _TracePainter(points, frame, suggestions, pivot, comparison),
+              foregroundPainter: _TracePainter(
+                points,
+                frame,
+                suggestions,
+                guided,
+                pivot,
+                comparison,
+              ),
               child: image,
             ),
           );
@@ -58,9 +67,17 @@ class ReplayBallTrace extends StatelessWidget {
 }
 
 class _TracePainter extends CustomPainter {
-  const _TracePainter(this.points, this.frame, this.suggestions, this.pivot, this.comparison);
+  const _TracePainter(
+    this.points,
+    this.frame,
+    this.suggestions,
+    this.guided,
+    this.pivot,
+    this.comparison,
+  );
   final Map<int, Offset> points;
   final Map<int, Offset> suggestions;
+  final Map<int, Offset> guided;
   final int? pivot;
   final ContactWindow? comparison;
   final int frame;
@@ -104,6 +121,17 @@ class _TracePainter extends CustomPainter {
       if (entry.key > frame || points.containsKey(entry.key)) continue;
       canvas.drawCircle(at(entry.value), entry.key == frame ? 8 : 2.2, gold);
     }
+    if (guided.isNotEmpty) {
+      final blue = Paint()
+        ..color = const Color(0xff58c9ff)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2;
+      for (final entry in guided.entries) {
+        if (entry.key <= frame) {
+          canvas.drawCircle(at(entry.value), entry.key == frame ? 10 : 3, blue);
+        }
+      }
+    }
     for (final mark in points.entries) {
       if (mark.key > frame) continue;
       final point = at(mark.value);
@@ -118,6 +146,7 @@ class _TracePainter extends CustomPainter {
       old.frame != frame ||
       old.points != points ||
       old.suggestions != suggestions ||
+      old.guided != guided ||
       old.pivot != pivot ||
       old.comparison != comparison;
 }
@@ -133,9 +162,10 @@ double? traceSpeedKmh(String distanceM, int elapsedMs) {
 }
 
 class TraceTiming extends StatefulWidget {
-  const TraceTiming({super.key, required this.reader, required this.frames});
+  const TraceTiming({super.key, required this.reader, required this.frames, this.imported = false});
   final ReplayReader reader;
   final List<int> frames;
+  final bool imported;
 
   @override
   State<TraceTiming> createState() => _TraceTimingState();
@@ -143,6 +173,7 @@ class TraceTiming extends StatefulWidget {
 
 class _TraceTimingState extends State<TraceTiming> {
   String _metres = '';
+  bool _realTime = false;
 
   @override
   Widget build(BuildContext context) {
@@ -150,8 +181,15 @@ class _TraceTimingState extends State<TraceTiming> {
     final last = widget.frames.last;
     final time = widget.reader.timestampOf;
     final elapsed = time(last) - time(first);
-    final margin = time(first + 1) - time(first) + time(last) - time(last - 1);
-    final enough = last - first >= 4 && margin > 0 && elapsed > margin;
+    // A one-frame error on variable-rate footage is asymmetric. Use the
+    // actual neighbours on each side, falling back at the two clip edges.
+    final afterStart = time(first + 1) - time(first);
+    final beforeEnd = time(last) - time(last - 1);
+    final beforeStart = first > 0 ? time(first) - time(first - 1) : afterStart;
+    final afterEnd = last + 1 < widget.reader.frameCount ? time(last + 1) - time(last) : beforeEnd;
+    final shortest = elapsed - afterStart - beforeEnd;
+    final longest = elapsed + beforeStart + afterEnd;
+    final enough = last - first >= 4 && shortest > 0;
     final speed = traceSpeedKmh(_metres, elapsed);
     return Card(
       child: Padding(
@@ -167,9 +205,22 @@ class _TraceTimingState extends State<TraceTiming> {
               const Text(
                 'Mark two visible lines at least four frame intervals apart to estimate speed.',
               )
-            else ...[
+            else if (widget.imported)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _realTime,
+                onChanged: (value) => setState(() {
+                  _realTime = value == true;
+                  _metres = '';
+                }),
+                title: const Text('The original clip plays at real speed'),
+                subtitle: const Text(
+                  'Slow-motion or sped-up files give the wrong speed. Replay controls here are fine.',
+                ),
+              ),
+            if (enough && (!widget.imported || _realTime)) ...[
               const Text(
-                'Use the measured distance between the first and last marks. Only use the full pitch length if both marks are at those lines.',
+                'Mark the ball as it crosses two known lines. Enter the distance along the pitch between those lines.',
               ),
               const SizedBox(height: 10),
               TextFormField(
@@ -191,10 +242,10 @@ class _TraceTimingState extends State<TraceTiming> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 Text(
-                  'If timing is off by $margin ms, the estimate ranges from '
-                  '${traceSpeedKmh(_metres, elapsed + margin)!.floor()} to '
-                  '${traceSpeedKmh(_metres, elapsed - margin)!.ceil()} km/h. '
-                  'This does not measure speed at release.',
+                  'Moving each mark by one frame gives about '
+                  '${traceSpeedKmh(_metres, longest)!.floor()} to '
+                  '${traceSpeedKmh(_metres, shortest)!.ceil()} km/h. '
+                  'Release speed may differ.',
                 ),
               ],
             ],
@@ -207,7 +258,9 @@ class _TraceTimingState extends State<TraceTiming> {
   @override
   void didUpdateWidget(TraceTiming oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.frames.first != widget.frames.first ||
+    if (oldWidget.reader != widget.reader) _realTime = false;
+    if (oldWidget.reader != widget.reader ||
+        oldWidget.frames.first != widget.frames.first ||
         oldWidget.frames.last != widget.frames.last) {
       _metres = '';
     }

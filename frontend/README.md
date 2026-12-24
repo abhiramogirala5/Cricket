@@ -15,6 +15,8 @@ vectors in `../docs/scoring_test_vectors.json`.
 
 ## Offline Android trial
 
+On the offline home screen, tap **Try a practice over** and confirm. Each side gets two sample players and one over. The app saves the match locally and reuses its sample players on the next practice run. Choose **Start a new match** for custom names or house rules.
+
 Set up the pose model above and the [optional local ball detector](../docs/BALL_MODEL.md#android-development-integration) for replay assistance. Run these commands from `frontend`.
 
 ```sh
@@ -95,7 +97,7 @@ Frames can be dropped when the phone is busy. The scorer remains responsible for
    means zero). Wait for a steady reading, verify the blue guide and tap **Use estimate for speed**
    before confirming the outline. A measured phone-to-batter distance overrides the estimate.
    Repeat setup after moving the phone. See the [field guide](../docs/FIELD_VALIDATION.md).
-2. **Learn the scene.** Start a delivery when the camera is steady. The background worker compares
+2. **Learn the scene.** Standby updates the background without tracking the ball or buffering replay pictures. Tap **Start delivery** before bowling. The background worker compares
    each brightness frame with both the previous picture and a longer-term background. It ranks moving
    patches and follows several possible paths with Kalman filters. A player, a shadow or another moving
    object can still distract it. See the [recorded-video results](../docs/BALL_MODEL.md#end-to-end-development-checks).
@@ -111,8 +113,9 @@ Frames can be dropped when the phone is busy. The scorer remains responsible for
    Open **Watch the replay** and step through the buffered pictures. This preserves up to three seconds
    of footage without a calculated path. When capture succeeds the app keeps a short replay (compressed brightness pictures plus the measurements). The
    replay screen draws the path, the bounce, the batter's lines and the wicket on top, with slow motion and *Go to the
-   bounce* / *Go to the batter*. A replay is saved with the ball when you score it and uploaded in the background
-   (Supabase Storage through the backend); on another phone it is downloaded on demand.
+   bounce* / *Go to the batter*. Scoring links the replay to the ball. Tap **Review** above the keypad
+   or tap a ball in the over to open it again. Offline practice stays on this device. Signed-in accounts
+   can upload replays in the background and download them on another phone.
 
 Suggestions are only ever suggestions: the scorer decides, and every ball can be undone.
 

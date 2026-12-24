@@ -104,6 +104,16 @@ class LocalReader {
     return rows.isNotEmpty;
   }
 
+  Future<Set<String>> matchPlayerIds(String matchId) async {
+    final rows = await executor.query(
+      'match_players',
+      columns: const ['player_id'],
+      where: 'match_id = ?',
+      whereArgs: [matchId],
+    );
+    return {for (final row in rows) asString(row['player_id'])};
+  }
+
   Future<MatchRules?> rules(String matchId) async {
     final List<Map<String, Object?>> rows = await executor
         .query('match_rules', where: 'match_id = ?', whereArgs: <Object?>[matchId], limit: 1);
@@ -143,6 +153,7 @@ class LocalReader {
   Future<List<Delivery>> deliveries(String inningsId) async => _decode<Delivery>(
         await executor.query(
           'deliveries',
+          columns: const ['doc'],
           where: 'innings_id = ?',
           whereArgs: <Object?>[inningsId],
           orderBy: 'delivery_sequence ASC',
@@ -164,7 +175,7 @@ class LocalReader {
         whereArgs: <Object?>[deliveryId],
       ),
       DecisionRecord.fromJson,
-    ).toList();
+    );
     items.sort((DecisionRecord a, DecisionRecord b) => a.createdAt.compareTo(b.createdAt));
     return items;
   }
@@ -178,7 +189,7 @@ class LocalReader {
       'WHERE i.match_id = ?',
       <Object?>[matchId],
     );
-    final List<DecisionRecord> items = _decode<DecisionRecord>(rows, DecisionRecord.fromJson).toList();
+    final List<DecisionRecord> items = _decode<DecisionRecord>(rows, DecisionRecord.fromJson);
     items.sort((DecisionRecord a, DecisionRecord b) => a.createdAt.compareTo(b.createdAt));
     return items;
   }

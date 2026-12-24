@@ -679,7 +679,11 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel>
               onPressed: _recentRequest == null ? _keepRecent : null,
               icon: const Icon(Icons.replay),
               label: Text(
-                _recentRequest == null ? 'Missed ball? Keep recent frames' : 'Preparing replay…',
+                _recentRequest != null
+                    ? 'Preparing replay…'
+                    : status.modelTrail.length >= 3
+                    ? 'Ball spotted? Save recent frames'
+                    : 'Missed ball? Keep recent frames',
               ),
             ),
             const SizedBox(height: 6),
@@ -705,16 +709,18 @@ class _LiveCameraPanelState extends ConsumerState<LiveCameraPanel>
         Row(
           children: <Widget>[
             Expanded(
-              child: SizedBox(
-                height: 48,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
                 child: FilledButton.icon(
                   icon: const Icon(Icons.sports_cricket, size: 20),
                   label: const Text(
                     'START DELIVERY',
+                    textAlign: TextAlign.center,
                     style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.8),
                   ),
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.brandPrimary,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),

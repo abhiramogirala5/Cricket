@@ -6,10 +6,13 @@ import 'package:go_router/go_router.dart';
 import 'package:gully_umpire/app/router/routes.dart';
 import 'package:gully_umpire/app/theme/app_colors.dart';
 import 'package:gully_umpire/app/theme/app_spacing.dart';
+import 'package:gully_umpire/core/di/core_providers.dart';
 import 'package:gully_umpire/core/di/cv_providers.dart';
 import 'package:gully_umpire/core/di/data_providers.dart';
 import 'package:gully_umpire/core/di/session_providers.dart';
 import 'package:gully_umpire/core/widgets/async_body.dart';
+import 'package:gully_umpire/core/widgets/dialogs.dart';
+import 'package:gully_umpire/core/widgets/friendly_error.dart';
 import 'package:gully_umpire/core/widgets/message_banner.dart';
 import 'package:gully_umpire/core/widgets/screen_body.dart';
 import 'package:gully_umpire/core/widgets/section_header.dart';
@@ -36,6 +39,7 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final UserProfile? user = ref.watch(currentUserProvider);
     final CvEngine engine = ref.watch(cvEngineProvider);
+    final bool local = ref.watch(appConfigProvider).isLocalMode;
     return Scaffold(
       appBar: AppBar(title: const Text('Gully Umpire')),
       body: AsyncBody<List<MatchListItem>>(
@@ -54,6 +58,10 @@ class HomeScreen extends ConsumerWidget {
                 mode: engine.mode,
                 onStart: () => context.push(Routes.createMatch),
               ),
+              if (local) ...[
+                const SizedBox(height: AppSpacing.sm),
+                const _PracticeButton(),
+              ],
               if (engine.isSimulated) ...<Widget>[
                 const SizedBox(height: AppSpacing.md),
                 const MessageBanner(
@@ -91,6 +99,47 @@ class HomeScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _PracticeButton extends ConsumerStatefulWidget {
+  const _PracticeButton();
+
+  @override
+  ConsumerState<_PracticeButton> createState() => _PracticeButtonState();
+}
+
+class _PracticeButtonState extends ConsumerState<_PracticeButton> {
+  bool _busy = false;
+
+  Future<void> _start() async {
+    if (_busy) return;
+    final confirmed = await confirmAction(
+      context,
+      title: 'Try one over per side?',
+      message: 'Blue and Green each get two sample players. The match and players are saved '
+          'on this phone. Do the toss, then mark a wicket or score by hand.',
+      confirmLabel: 'Create practice match',
+    );
+    if (!mounted || !confirmed) return;
+    setState(() => _busy = true);
+    try {
+      final bundle = await ref.read(matchRepositoryProvider).createPracticeMatch();
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        await context.push<void>(Routes.match(bundle.match.id));
+      }
+    } on Object catch (error) {
+      if (mounted) showMessage(context, friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+        onPressed: _busy ? null : _start,
+        icon: const Icon(Icons.sports_cricket_outlined),
+        label: Text(_busy ? 'Setting up…' : 'Try a practice over'),
+      );
 }
 
 /// The opening screen follows the same order as the match hub.

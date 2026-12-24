@@ -60,6 +60,17 @@ void main() {
     expect(find.text('Between 10 and 130 feet, please.'), findsOneWidget);
   });
 
+  testWidgets('decimal comma is preserved and a short distance can be cleared', (tester) async {
+    final controller = TextEditingController(text: '7');
+    addTearDown(controller.dispose);
+    final typed = <String>[];
+    await show(tester, controller: controller, entry: parseDistanceFeet('7'), onChanged: typed.add);
+    await tester.tap(find.byTooltip('Clear distance'));
+    expect(typed.last, isEmpty);
+    await tester.enterText(find.byType(TextField), '10,5');
+    expect(parseDistanceFeet(typed.last).feet, 10.5);
+  });
+
   testWidgets('shows no problem for a good distance', (tester) async {
     final TextEditingController controller = TextEditingController(text: '45');
     addTearDown(controller.dispose);

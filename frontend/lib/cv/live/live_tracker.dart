@@ -243,10 +243,13 @@ final class LiveTracker {
     if (enabled) {
       _needsArmClear = true;
     } else {
+      _needsArmClear = false;
       _armedAtMs = 0;
+      _ring?.clear();
+      _frameTimes.clear();
       _tracker.clearPaths();
       _deliveryCache.clear();
-      if (_state == LiveWatchState.tracking) {
+      if (_state != LiveWatchState.learning) {
         _state = LiveWatchState.watching;
       }
     }
@@ -279,9 +282,6 @@ final class LiveTracker {
       _armedAtMs = time + 150;
       _state = LiveWatchState.watching;
     }
-    if (!_deliveryTrackingEnabled) {
-      _tracker.clearPaths();
-    }
     final LumaFrame clocked = LumaFrame(
       width: frame.width,
       height: frame.height,
@@ -290,12 +290,15 @@ final class LiveTracker {
     );
     _width = frame.width;
     _height = frame.height;
-    _store(clocked);
+    // Wicket setup and score review need scene changes, but no delivery
+    // hypotheses or replay copies. Begin buffering on the first armed frame.
+    if (_deliveryTrackingEnabled) _store(clocked);
 
     final MotionDetection detection = _detector.process(
       clocked,
+      detectBall: _deliveryTrackingEnabled,
       recover: _tracker.canRecover,
-      appearance: deliveryTrackingEnabled ? appearance : null,
+      appearance: appearance,
     );
     if (detection.state != BackgroundState.ok) {
       if (detection.state == BackgroundState.restarted) {
@@ -308,6 +311,9 @@ final class LiveTracker {
     }
     if (_state == LiveWatchState.learning) {
       _state = LiveWatchState.watching;
+    }
+    if (!_deliveryTrackingEnabled) {
+      return _report(time, detection, const <BallObservation>[], null);
     }
 
     _framesSinceDelivery += 1;
@@ -328,12 +334,10 @@ final class LiveTracker {
           _state = LiveWatchState.watching;
         }
       case LiveWatchState.watching:
-        if (deliveryTrackingEnabled) {
-          final TrackedBall? best = _bestDelivery();
-          if (best != null) {
-            _state = LiveWatchState.tracking;
-            _startedMs = best.observations.first.timestampMs;
-          }
+        final TrackedBall? best = _bestDelivery();
+        if (best != null) {
+          _state = LiveWatchState.tracking;
+          _startedMs = best.observations.first.timestampMs;
         }
       case LiveWatchState.tracking:
         final int idleSince = _lastActivityMs();

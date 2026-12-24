@@ -13,8 +13,8 @@
 /// simply starts again from the new time.
 final class FrameClock {
   FrameClock({double nominalIntervalMs = 1000 / 30})
-      : _period = nominalIntervalMs,
-        assert(nominalIntervalMs > 4 && nominalIntervalMs < 200, 'implausible frame interval');
+    : _period = nominalIntervalMs,
+      assert(nominalIntervalMs > 4 && nominalIntervalMs < 200, 'implausible frame interval');
 
   /// Share of the lock error that is corrected per frame.
   static const double _phaseGain = 0.2;
@@ -69,9 +69,9 @@ final class FrameClock {
       next = expected + _phaseGain * error;
     } else {
       next = rawMs.toDouble();
-      if (next <= previous + 1) {
-        next = previous + _period;
-      }
+      // Batched callbacks can arrive together. Inventing a whole new
+      // frame period here can put the clock permanently ahead of capture.
+      if (next <= previous + 1) next = previous + 1;
     }
     _last = next;
     return next.round();

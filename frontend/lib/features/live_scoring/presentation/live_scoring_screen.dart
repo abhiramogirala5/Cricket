@@ -70,11 +70,22 @@ class LiveScoringScreen extends ConsumerStatefulWidget {
 
 class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
   final CancellationFlag _cancel = CancellationFlag();
+  final GlobalKey _reviewCard = GlobalKey();
   LiveChoices _choices = const LiveChoices();
   DeliveryAnalysis? _analysis;
   bool? _bouncerChoice;
   Future<void>? _replayWrite;
   bool _replayFailed = false;
+  String? _missingReplayFor;
+  LiveBoard? _cachedBoard;
+
+  // The immutable bundle is replaced on a database change. Player selections,
+  // camera updates and button state can all reuse the same calculated innings.
+  LiveBoard _boardFor(MatchBundle bundle, Innings innings) {
+    final previous = _cachedBoard;
+    if (previous != null && identical(previous.bundle, bundle)) return previous;
+    return _cachedBoard = LiveBoard.from(bundle, innings);
+  }
 
   bool get _suggestedBouncer =>
       _analysis?.decisions.any(
@@ -119,7 +130,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     final String? pendingReplay = _replayId;
     final ReplayStore? store = _replayStore;
     if (pendingReplay != null && store != null) {
-      unawaited(store.delete(pendingReplay));
+      unawaited(store.discardPending(pendingReplay));
     }
     super.dispose();
   }
@@ -137,7 +148,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     if (innings == null || innings.isClosed) {
       return null;
     }
-    return (bundle: bundle, board: LiveBoard.from(bundle, innings));
+    return (bundle: bundle, board: _boardFor(bundle, innings));
   }
 
   void _leave() {
@@ -303,6 +314,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
           .recordDelivery(
             inningsId: board.innings.id,
             draft: draft,
+            pendingReplayId: replayId,
             decisions: withBouncerChoice(
               analysis == null ? const <DecisionInput>[] : decisionInputsFor(analysis, draft),
               draft,
@@ -312,7 +324,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
             trajectory: analysis == null ? null : trajectoryInputFor(analysis),
           );
       if (replayId != null) {
-        await _attachReplay(replayId, saved.id);
+        await _checkReplay(replayId, saved.id);
       }
       if (!mounted) {
         return;
@@ -322,30 +334,10 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
         _bouncerChoice = null;
         _analysis = null;
         _replayId = null;
+        _missingReplayFor = analysis != null && _replayFailed ? saved.id : null;
         _busy = false;
       });
       unawaited(HapticFeedback.lightImpact());
-      if (mounted) {
-        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Ball recorded (${ballLabel(saved)})${analysis != null && _replayFailed ? ' · Replay unavailable' : ''}',
-            ),
-            duration: const Duration(seconds: 4),
-            behavior: SnackBarBehavior.floating,
-            action: SnackBarAction(
-              label: 'REVIEW',
-              textColor: AppColors.brandPrimary,
-              onPressed: () {
-                if (mounted) {
-                  unawaited(_showReview(Routes.review(widget.matchId, saved.id)));
-                }
-              },
-            ),
-          ),
-        );
-      }
     } on Object catch (error) {
       if (!mounted) {
         return;
@@ -507,6 +499,20 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
       _analysing = false;
     });
     _replayWrite = _keepReplay(result);
+    // The scorer may be looking at the preview far below the new suggestion.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(_analysis, result.analysis) || _reviewOpen) return;
+      final target = _reviewCard.currentContext;
+      if (target != null) {
+        unawaited(Scrollable.ensureVisible(
+          target,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        ));
+      }
+    });
   }
 
   Future<void> _keepReplay(LiveDeliveryResult result) async {
@@ -547,20 +553,20 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     }
   }
 
-  Future<void> _attachReplay(String replayId, String deliveryId) async {
+  Future<void> _checkReplay(String replayId, String deliveryId) async {
     try {
       final store = _replayStore;
-      if (store == null || !await store.hasFile(replayId)) {
+      final record = await store?.forDelivery(deliveryId);
+      if (store == null || record == null || record.id != replayId || !await store.fileExists(record)) {
         _replayFailed = true;
         return;
       }
-      await store.attachDelivery(replayId, deliveryId);
       if (!mounted) return;
       ref.invalidate(replayLookupProvider(deliveryId));
       ref.read(replayUploaderProvider)?.kick();
     } on Object catch (error) {
       _replayFailed = true;
-      AppLog.warn('The replay could not be linked to the ball: ${error.runtimeType}');
+      AppLog.warn('Could not verify the saved replay: ${error.runtimeType}');
     }
   }
 
@@ -643,7 +649,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     final Innings? innings = bundle?.currentInnings;
     LiveBoard? openBoard;
     if (bundle != null && innings != null && !bundle.match.isFinished && !innings.isClosed) {
-      openBoard = LiveBoard.from(bundle, innings);
+      openBoard = _boardFor(bundle, innings);
     }
     final LiveBoard? board = openBoard;
     // Watched here (not in the helper methods) because `ref.watch` is only allowed in `build`.
@@ -728,7 +734,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
         onAction: _leave,
       );
     }
-    return _buildScoring(bundle, LiveBoard.from(bundle, innings), engine);
+    return _buildScoring(bundle, _boardFor(bundle, innings), engine);
   }
 
   Widget _buildScoring(MatchBundle bundle, LiveBoard board, CvEngine engine) {
@@ -742,6 +748,11 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
     final List<Widget> children = <Widget>[
       ScoreboardCard(board: board),
       const SizedBox(height: AppSpacing.md),
+      if (_missingReplayFor != null && board.lastActiveBall?.id == _missingReplayFor)
+        const MessageBanner(
+          kind: BannerKind.warning,
+          message: 'Score saved. No replay is available for the last ball.',
+        ),
     ];
 
     if (ended && endReason != null) {
@@ -876,19 +887,63 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
       }
     }
 
-    return Column(
-      children: <Widget>[
-        Expanded(child: ScreenBody(children: children)),
-        if (!ended)
-          _PadBar(
-            child: RunPad(
-              enabled: padEnabled,
-              onRuns: (int runs) => unawaited(_record(runs: runs)),
-              onWicket: () => unawaited(_onWicket()),
-              onExtra: (ExtraType type) => unawaited(_onExtra(type)),
+    final content = ScreenBody(children: children);
+    if (ended || !readiness.canScore) return content;
+
+    final pad = _PadBar(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (lastActive != null)
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      '${board.scoreText}  ·  ${board.oversText} ov  ·  Last ${ballLabel(lastActive)}',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: AppColors.brandInk,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : () => _showReview(Routes.review(bundle.match.id, lastActive.id)),
+                  child: const Text('REVIEW'),
+                ),
+              ],
             ),
+          RunPad(
+            enabled: padEnabled,
+            onRuns: (int runs) => unawaited(_record(runs: runs)),
+            onWicket: () => unawaited(_onWicket()),
+            onExtra: (ExtraType type) => unawaited(_onExtra(type)),
           ),
-      ],
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth >= 600 && box.maxHeight < 500) {
+          return Row(
+            children: [
+              Expanded(child: content),
+              Expanded(child: SingleChildScrollView(primary: false, child: pad)),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            Expanded(child: content),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: box.maxHeight * .64),
+              child: SingleChildScrollView(primary: false, child: pad),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -933,6 +988,7 @@ class _LiveScoringScreenState extends ConsumerState<LiveScoringScreen> {
           );
     if (engine.mode == CvMode.live) {
       return Column(
+        key: _reviewCard,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           if (result != null && _replayFailed)

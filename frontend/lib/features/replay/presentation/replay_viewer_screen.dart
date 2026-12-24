@@ -17,6 +17,7 @@ import 'package:gully_umpire/cv/geometry/point2d.dart';
 import 'package:gully_umpire/cv/tracking/contact_window.dart';
 import 'package:gully_umpire/cv/live/platform/cricket_detector.dart';
 import 'package:gully_umpire/cv/tracking/cricket_track.dart';
+import 'package:gully_umpire/cv/tracking/guided_track.dart';
 import 'package:gully_umpire/cv/live/replay_meta.dart';
 import 'package:gully_umpire/data/replays/replay_store.dart';
 import 'package:gully_umpire/features/replay/presentation/replay_ball_trace.dart';
@@ -66,6 +67,27 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
   String? _scanNote;
   Map<int, Offset> _suggestions = const {};
   Map<int, Offset> _livePoints = const {};
+  Map<int, Offset>? _guided;
+
+  void _followBetweenMarks() {
+    final reader = _reader;
+    if (reader == null || _marks.length != 2 || _decoding || _scanning) return;
+    _pause();
+    final keys = _marks.keys.toList()..sort();
+    Point2D at(int i) => Point2D(_marks[i]!.dx, _marks[i]!.dy);
+    final Map<int, Point2D> found;
+    try {
+      found = GuidedTrack.between(reader, keys.first, at(keys.first), keys.last, at(keys.last));
+    } on ReplayFormatException {
+      setState(() => _scanNote = 'Could not read the pictures between these marks.');
+      return;
+    }
+    setState(() {
+      _clearComparison();
+      _guided = found.map((i, p) => MapEntry(i, Offset(p.x, p.y)));
+    });
+    if (found.isNotEmpty) _seek(found.keys.first);
+  }
 
   final _pictureKey = GlobalKey();
   int? _pivot;
@@ -149,8 +171,8 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
       _scanning = true;
       _tracing = true;
       _progress = 0;
-      _scanNote = null;
-      _suggestions = _livePoints;
+      // Keep the last completed scan if a rescan is interrupted.
+      _guided = null;
     });
     final track = CricketTrack(color: false);
     try {
@@ -159,7 +181,10 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
         final box = await CricketDetector.detect(frame, reader.width, reader.height);
         if (_disposed || generation != _scanId) return;
         track.add(reader.timestampOf(i), box, reader.width / reader.height);
-        setState(() => _progress = (i + 1) / reader.frameCount);
+        final progress = (i + 1) / reader.frameCount;
+        if (progress - _progress >= .01 || i + 1 == reader.frameCount) {
+          setState(() => _progress = progress);
+        }
       }
       final points = track.points;
       final results = <int, Offset>{};
@@ -430,7 +455,11 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
             _controls(context, reader, meta),
             const SizedBox(height: AppSpacing.md),
             if (_tracing && _marks.length >= 2) ...[
-              TraceTiming(reader: reader, frames: _marks.keys.toList()..sort()),
+              TraceTiming(
+                reader: reader,
+                frames: _marks.keys.toList()..sort(),
+                imported: widget.bytes != null,
+              ),
               const SizedBox(height: AppSpacing.md),
             ],
             if (widget.bytes != null)
@@ -483,6 +512,7 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
                     frame: _index,
                     points: _marks,
                     suggestions: _suggestions,
+                    guided: _guided ?? const {},
                     pivot: _pivot,
                     comparison: _comparison,
                     image: RawImage(image: image, fit: BoxFit.fill),
@@ -493,6 +523,7 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
                             setState(() {
                               _clearComparison();
                               _history.add((frame: _index, old: _marks[_index]));
+                              _guided = null;
                               _marks = {..._marks, _index: position};
                             });
                             if (_index + 1 < reader.frameCount) _seek(_index + 1);
@@ -517,6 +548,13 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
   }
 
   Widget _traceControls() {
+    final marks = _marks.keys.toList()..sort();
+    final canFollow =
+        marks.length == 2 &&
+        marks.last - marks.first >= 2 &&
+        marks.last - marks.first <= GuidedTrack.maxIntervals &&
+        _reader!.timestampOf(marks.last) - _reader!.timestampOf(marks.first) <=
+            GuidedTrack.maxDurationMs;
     final jump = _comparisonNote != null && _pivot == null && !_playing ? _nearestWindow() : null;
     return Column(
       children: [
@@ -553,6 +591,14 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
                 ),
               ),
             if (_tracing && !_scanning) ...[
+              if (canFollow)
+                TextButton.icon(
+                  icon: const Icon(Icons.track_changes),
+                  onPressed: _guided == null
+                      ? _followBetweenMarks
+                      : () => setState(() => _guided = null),
+                  label: Text(_guided == null ? 'Track between marks' : 'Clear guided track'),
+                ),
               TextButton.icon(
                 onPressed: _checkDirection,
                 icon: const Icon(Icons.alt_route),
@@ -574,6 +620,7 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
                         final edit = _history.removeLast();
                         setState(() {
                           _clearComparison();
+                          _guided = null;
                           _marks = {..._marks}..remove(edit.frame);
                           if (edit.old != null) _marks[edit.frame] = edit.old!;
                         });
@@ -629,10 +676,17 @@ class _ReplayViewerScreenState extends ConsumerState<ReplayViewerScreen> {
               ),
             ),
           if (_scanNote != null) Text(_scanNote!, textAlign: TextAlign.center),
+          if (_guided != null)
+            Text(
+              _guided!.isEmpty
+                  ? 'No clear match. Try two closer pictures where the ball is visible.'
+                  : 'Blue rings show ${_guided!.length} possible matches. Only your taps count for timing.',
+              textAlign: TextAlign.center,
+            ),
           Text(
             _playing
                 ? 'Pause to mark the ball.'
-                : 'Pinch to zoom. Tap the ball to mark and advance. Skip hidden frames with the forward button. Two marks unlock timing. Marks clear when you leave.',
+                : 'Pinch to zoom. Tap the ball to mark and advance. For guided tracking, mark two pictures 2–12 frames apart within half a second. Marks clear when you leave.',
             style: Theme.of(context).textTheme.bodySmall,
             textAlign: TextAlign.center,
           ),

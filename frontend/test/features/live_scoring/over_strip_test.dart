@@ -39,6 +39,24 @@ void main() {
   });
 
   group('OverStrip', () {
+    testWidgets('a short over fits one row with finger-sized targets', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 340,
+              child: OverStrip(
+                labels: ['0', '1', '2', '3', '4', '6'],
+                showingCompletedOver: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.getCenter(find.text('0')).dy, tester.getCenter(find.text('6')).dy);
+      expect(tester.getSize(find.byType(InkWell).first).shortestSide, greaterThanOrEqualTo(48));
+    });
+
     testWidgets('shows one chip per ball and the heading', (WidgetTester tester) async {
       await tester.pumpWidget(
         const MaterialApp(

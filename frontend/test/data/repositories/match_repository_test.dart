@@ -145,6 +145,21 @@ void main() {
   });
 
   group('createMatch', () {
+    test('practice reuses only its own stand-ins and stays local', () async {
+      await expectLater(repo.createPracticeMatch(), throwsA(isA<SetupException>()));
+      repo = MatchRepository(store: store, clock: clock, ids: ids, syncEnabled: false);
+      final real = await repo.createMatch(basicInput(playersA: ['Blue 1', 'Sam']));
+      final first = await repo.createPracticeMatch();
+      final second = await repo.createPracticeMatch();
+      expect(first.match.oversPerInnings, 1);
+      expect(first.match.id, isNot(second.match.id));
+      expect(first.matchPlayerIds, hasLength(4));
+      expect(first.matchPlayerIds.intersection(real.matchPlayerIds), isEmpty);
+      expect(second.matchPlayerIds, first.matchPlayerIds);
+      expect(await store.players(), hasLength(9));
+      expect(await outbox(), isEmpty);
+    });
+
     test('saves the teams, players, match, rules and squads', () async {
       final MatchBundle bundle = await repo.createMatch(basicInput());
 

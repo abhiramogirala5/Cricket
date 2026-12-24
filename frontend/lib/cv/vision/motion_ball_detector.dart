@@ -179,15 +179,21 @@ final class MotionBallDetector {
     _background.reset();
   }
 
-  /// Looks at the next picture.
+  void _remember(Uint8List pixels) {
+    if (_previous?.length != pixels.length) _previous = Uint8List(pixels.length);
+    _previous!.setAll(0, pixels);
+  }
+
+  /// Keep the background and last picture current even in camera standby.
   MotionDetection process(
     LumaFrame frame, {
     double Function(BallObservation)? appearance,
     bool recover = false,
+    bool detectBall = true,
   }) {
     final BackgroundState state = _background.update(frame);
-    if (state != BackgroundState.ok) {
-      _previous = Uint8List.fromList(frame.pixels);
+    if (!detectBall || state != BackgroundState.ok) {
+      _remember(frame.pixels);
       return MotionDetection(
         state: state,
         candidates: const <BallObservation>[],
@@ -229,10 +235,7 @@ final class MotionBallDetector {
         recovery.add(o);
       }
     }
-    if (_previous?.length != frame.pixels.length) {
-      _previous = Uint8List(frame.pixels.length);
-    }
-    _previous!.setAll(0, frame.pixels);
+    _remember(frame.pixels);
     return MotionDetection(
       state: state,
       candidates: candidates,

@@ -98,6 +98,22 @@ void main() {
     expect(delivered, isNull);
   });
 
+  testWidgets('a large delivery label remains tappable on a narrow phone', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(buildPanel(inputs: makeLiveInputs(), onDelivery: (_) {}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('START DELIVERY'));
+    await tester.pump();
+    expect(sessions.single.inputs.trackDeliveries, isTrue);
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('tapping START DELIVERY arms tracking with countdown and cancel button', (
     WidgetTester tester,
   ) async {

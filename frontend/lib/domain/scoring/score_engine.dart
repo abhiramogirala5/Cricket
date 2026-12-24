@@ -123,9 +123,14 @@ abstract final class ScoreEngine {
   ///
   /// Sequence numbers are never reused (even after an undo); over and ball numbers are.
   static DeliveryPosition nextPosition(Iterable<Delivery> deliveries, {required bool legal}) {
-    final int legalBefore = aggregate(deliveries).legalBalls;
+    int legalBefore = 0;
+    int highest = 0;
+    for (final delivery in deliveries) {
+      if (!delivery.isVoided && delivery.isLegal) legalBefore++;
+      if (delivery.deliverySequence > highest) highest = delivery.deliverySequence;
+    }
     return DeliveryPosition(
-      deliverySequence: maxSequence(deliveries) + 1,
+      deliverySequence: highest + 1,
       overNumber: legalBefore ~/ ballsPerOver,
       legalBallNumber: legal ? (legalBefore % ballsPerOver) + 1 : null,
     );
@@ -173,15 +178,14 @@ abstract final class ScoreEngine {
       throw const ScoringException(ScoringErrorCodes.inningsClosed, 'This innings has ended.');
     }
 
-    final int maxLegalBalls = oversPerInnings * ballsPerOver;
-    if (aggregate(existing).legalBalls >= maxLegalBalls) {
+    final DeliveryPosition position = nextPosition(existing, legal: draft.isLegal);
+    if (position.overNumber >= oversPerInnings) {
       throw ScoringException(
         ScoringErrorCodes.overLimitExceeded,
         'This innings already has all $oversPerInnings overs.',
       );
     }
 
-    final DeliveryPosition position = nextPosition(existing, legal: draft.isLegal);
     return Delivery(
       id: id,
       inningsId: innings.id,

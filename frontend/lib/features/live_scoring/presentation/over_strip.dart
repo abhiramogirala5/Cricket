@@ -93,12 +93,15 @@ class _BallChip extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
         child: Container(
-          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(color: colors.foreground, fontWeight: FontWeight.w800, fontSize: 15),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              label,
+              style: TextStyle(color: colors.foreground, fontWeight: FontWeight.w800, fontSize: 15),
+            ),
           ),
         ),
       ),

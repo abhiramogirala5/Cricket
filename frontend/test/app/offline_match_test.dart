@@ -59,6 +59,20 @@ void main() {
     }
 
     await settle();
+    tester.view.physicalSize = const Size(320, 640);
+    await settle();
+    await tap('Try a practice over');
+    await tap('Cancel');
+    expect(await store.matches(), isEmpty);
+    await tap('Try a practice over');
+    await tap('Create practice match');
+    final practice = (await store.matches()).single;
+    expect(practice.oversPerInnings, 1);
+    expect(await store.matchPlayers(practice.id), hasLength(4));
+    expect(find.text('Do the toss'), findsOneWidget);
+    await tester.pageBack();
+    tester.view.physicalSize = const Size(390, 1800);
+    await settle();
     await tap('Start a new match');
     const names = ['Hawks', 'Ravi', 'Vijay', 'Kings', 'Viraj', 'Rahul'];
     for (int i = 0; i < names.length; i++) {
@@ -78,11 +92,20 @@ void main() {
     await tap('Who bowls this over?');
     await tap('Rahul');
     await tap('4');
-    final match = (await store.matches()).single;
+    final match = (await store.matches()).singleWhere((item) => item.id != practice.id);
     final innings = (await store.inningsOf(match.id)).single;
     final saved = (await store.deliveries(innings.id)).single;
     expect(saved.runsBat, 4);
     expect(saved.isVoided, false);
+    for (final size in [const Size(320, 640), const Size(740, 360)]) {
+      tester.view.physicalSize = size;
+      await settle();
+      expect(find.text('Wide').hitTestable(), findsOneWidget);
+      expect(find.text('Leg bye').hitTestable(), findsOneWidget);
+      expect(find.text('REVIEW').hitTestable(), findsOneWidget);
+    }
+    tester.view.physicalSize = const Size(390, 844);
+    await settle();
     await tap('Review last ball (4)');
     expect(find.text('Ball review'), findsOneWidget);
     await tester.pageBack();

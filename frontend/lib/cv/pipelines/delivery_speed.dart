@@ -88,7 +88,12 @@ SpeedEstimate? estimateDepthSpeed({
   if (!(cameraToBatterM >= config.minDistanceM && cameraToBatterM <= config.maxDistanceM)) {
     return null;
   }
-  if (!(planeDiameter > 0) || !(ballDiameterM > 0) || !(aspectRatio > 0)) {
+  if (!arrivalMs.isFinite ||
+      !trackingConfidence.isFinite ||
+      trackingConfidence <= 0 ||
+      !(planeDiameter > 0) ||
+      !(ballDiameterM > 0) ||
+      !(aspectRatio > 0)) {
     return null;
   }
   final int? bounceMs = bounce.bounced ? bounce.timestampMs : null;
@@ -109,6 +114,9 @@ SpeedEstimate? estimateDepthSpeed({
   }
   if (segment.last.timestampMs - segment.first.timestampMs < config.minSpanMs) {
     return null;
+  }
+  for (int i = 1; i < n; i++) {
+    if (segment[i].timestampMs <= segment[i - 1].timestampMs) return null;
   }
 
   final int t0 = segment.first.timestampMs;
@@ -138,7 +146,18 @@ SpeedEstimate? estimateDepthSpeed({
   }
   final double sigma = depth.rms * math.sqrt(n / (n - 2));
   final double slopeError = sigma / math.sqrt(spread);
-  final double fitUncertainty = slopeError / depth.slope;
+  // One unusually small box at either end can dominate a short fit.
+  // Compute the exact change in slope on dropping each point via its
+  // regression leverage. This needs one linear pass and no extra fits.
+  double fitUncertainty = slopeError / depth.slope;
+  for (int i = 0; i < n; i++) {
+    final centered = seconds[i] - meanSeconds;
+    final leverage = 1 / n + centered * centered / spread;
+    if (leverage >= 1) return null;
+    final residual = 1 / segment[i].diameter - fitted[i];
+    final change = centered * residual / (spread * (1 - leverage));
+    fitUncertainty = math.max(fitUncertainty, change.abs() / depth.slope);
+  }
   if (fitUncertainty > config.maxRelativeUncertainty) {
     return null;
   }

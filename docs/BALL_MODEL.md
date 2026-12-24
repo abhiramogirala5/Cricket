@@ -1,23 +1,42 @@
 # Ball tracking in the Android development build
 
-21 December 2026 · `live-hybrid-5` with a separate Android debug review layer
+24 December 2026 · `live-hybrid-6`
 
 ## Android development integration
 
-The Android debug build now uses the Skalya-23 YOLOv8n checkpoint for visual review. The underlying motion, pose, audio and decision pipeline remains independent. This avoids interpreting a false box as a bat edge or a dismissal. Model rings are separate from scoring, height and speed measurements.
+The Android debug build uses the Skalya-23 YOLOv8n checkpoint for visual review and a disagreement check. A model position cannot trigger an umpiring call or supply a speed. If at least three exactly paired frames disagree and those account for at least two thirds of all pairs, the app withholds speed and asks for manual scoring. Disagreement means the centres differ by over two observed motion diameters and over 2% of frame height. This conservative check has no measured field error rate. When there are too few paired observations the original motion and batter checks still apply.
 
 - In a live match the mid and high device profiles send upright-corrected NV21 colour frames to a background Android worker during the armed delivery. Only one model request is outstanding at a time. The original motion worker continues separately. Gold dots in the expanded camera preview show accepted observations. Slow phones may not produce enough observations for a trail.
 - Live observations are paired only to frames that made it into the replay, using the original frame timestamp before smoothing. **Trace ball** shows these gold rings. A result still pending when the delivery closes can be omitted.
-- **Find ball** in a saved or imported replay runs the model once per available greyscale frame. **Stop scan** cancels after the in-flight request. Live colour observations take priority over replay results. Tap the picture to mark a position yourself. Only manual marks are used for timing.
+- **Find ball** tries a mirrored view when a greyscale frame lacks a primary box. It maps the winning view back to the original image before tracking. This adapts [test-time augmentation](https://github.com/ultralytics/yolov5/issues/303). A difficult replay can take nearly twice as many inference passes. Live colour uses one pass and skips frames the motion worker dropped. **Stop scan** keeps the last completed results.
+- **Trace ball** lets you mark two frames 2–12 intervals apart within 500 ms. **Track between marks** compares real image patches to both marks using [normalized correlation](https://github.com/opencv/opencv/blob/4.x/modules/imgproc/src/templmatch.cpp). Blue rings show distinctive matches near the line between marks. Check them visually. This method can lose a bounce, a blurred ball or a ball against a similar background. These rings never feed contact analysis, timing or scoring.
 - Inference requires no server or model download. An unavailable model leaves manual tracing and the motion worker operational. Loading or running this network on a phone has not been timed. The 12,109,718-byte graph and the ONNX Runtime libraries are debug-only. The complete debug APK includes all supported ABIs.
 
 ### Association and visual review
 
-The [Android detector](../frontend/android/app/src/debug/java/com/gullyumpire/gully_umpire/CricketDetector.java) now retains up to six distinct candidates per picture after suppressing nearby duplicates. The [tracker](../frontend/lib/cv/tracking/cricket_track.dart) adapts the high and low confidence passes from [ByteTrack](https://arxiv.org/abs/2110.06864) and its [reference implementation](https://github.com/FoundationVision/ByteTrack/blob/main/yolox/tracker/byte_tracker.py). The implementation is local Dart and Java. Tiny balls can move farther than their width between pictures, so association uses Kalman prediction, apparent diameter, distance and elapsed time. The primary pass needs three consistent measurements before showing a trail. Colour scores of at least 0.25 and replay scores of at least 0.40 are primary. An isolated lower score (at least 0.10 or 0.18 respectively) can be recovered between two accepted observations if its measured position and size agree and there is only one plausible candidate. The display uses the measured centre. Predicted centres are never drawn as observations. Ties, prolonged gaps and stationary distractions can leave blank frames.
+The [Android detector](../frontend/android/app/src/debug/java/com/gullyumpire/gully_umpire/CricketDetector.java) now retains up to six distinct candidates per picture after suppressing nearby duplicates. The [tracker](../frontend/lib/cv/tracking/cricket_track.dart) adapts the high and low confidence passes from [ByteTrack](https://arxiv.org/abs/2110.06864) and its [reference implementation](https://github.com/FoundationVision/ByteTrack/blob/main/yolox/tracker/byte_tracker.py). The implementation is local Dart and Java. Tiny balls can move farther than their width between pictures, so association uses Kalman prediction, apparent diameter, distance and elapsed time. The primary pass needs three consistent measurements before showing a trail. Colour scores of at least 0.25 and replay scores of at least 0.40 are primary. Several lower scores (at least 0.10 or 0.18 respectively) can be recovered between the same two strong anchors. Each frame needs a unique candidate that agrees with the expected position and size. The display uses the measured centre. Predicted centres are never drawn as observations. Ties, prolonged gaps and stationary distractions can leave blank frames.
 
 The [seven-picture comparison](../frontend/lib/cv/tracking/contact_window.dart) uses the idea of separating flight at a possible event from [this ball trajectory study](https://lukaszgrad.github.io/soccer-ball3d/). It is a new 2D image-space test. The reviewer chooses the pivot. The app compares a smooth quadratic with a continuous fit that allows one velocity change. Both have three parameters per coordinate. The change must improve the fit and show sustained sideways displacement above estimated noise. All seven positions must be consecutive and from one source. Missing points, low motion or unreliable timing can leave the answer inconclusive. An apparent turn cannot identify bat contact, glove contact, a bounce or camera movement. No projected point contributes to speed, umpiring decisions or score.
 
-### Desktop check on 21 December
+### Real footage checks on 24 December
+
+The final Android Java detector, replay codec and Dart tracker were run on the same four sequences described below. A centre inside the labelled rectangle counts as a hit. Unlabelled images are excluded. The 30 fps indexing assumption only orders the pictures for association. **These are development results with training overlap.** They do not measure phone throughput or decision accuracy.
+
+| Sequence | Labelled | Colour hits | Earlier replay hits | Updated replay hits |
+| --- | ---: | ---: | ---: | ---: |
+| Bowler3 | 54 | 32 | 12 | 18 |
+| Bowler4 | 59 | 44 | 34 | 38 |
+| Bowler5 | 6 | 5 | 3 | 3 |
+| Bowler6 | 63 | 51 | 38 | 47 |
+| Total | 182 | 132 | 87 | 106 |
+
+The final tracker missed 50 colour and 76 replay positions. Neither pass put a selected centre outside a labelled box. The raw replay top primary box had 108 hits and one outside. An alternate [train3 ONNX model](https://github.com/kushagra3204/Cricket-Ball-Trajectory-Prediction/tree/247ec12cc1e12933838ea447252674355b3a33ca/runs/detect/train3/weights) gave 5 hits and 55 outside with its top box at a 0.25 threshold on the original images letterboxed to 640 square. Just three correct points survived association. The alternative weights are excluded from the build.
+
+The motion worker completed no automatic deliveries on these sequences or on the three separate match videos below. Full-frame replay detection also produced no confirmed tracks in those match videos at 640 × 360. In a guided check on `1.mp4`, tapping the visible ball on pictures 2 and 8 yielded five intermediate matches, checked visually. This example was used during development. Across Bowler3, 4 and 6, using labelled centres every six pictures as anchors, the same guided search found 17 of 139 eligible intermediate labels, with no outside centres. This is a short-gap aid and can often leave frames blank.
+
+**Speed remains unverified.** The [3D-track method](https://github.com/Raghaverma/3D-track) also needs a measured distance for its time-of-flight estimate. No paired radar data were available. For live depth estimates the app checks how far the fitted slope would move if each individual observation were removed. A single influential box can now suppress an unstable estimate. For imported clips, confirm real-time playback of the original file before entering a measured distance. The average uses the actual timestamp difference. The displayed range moves the endpoints by one frame in each direction using the surrounding timestamps, with the available neighbour at clip edges. It excludes uncertainty in the distance or the exact crossing point.
+
+### Desktop baseline on 21 December
 
 The Android Java detector ran with ONNX Runtime 1.22.0 on a desktop JVM. Each supplied image was converted to 1280 × 720 NV21 with 90° rotation, plus a separate 360 × 640 luminance pass through the Dart replay encoder and decoder. The model uses an 832-pixel long side, bilinear luma and stride-32 padding. Times use source indices at an assumed 30 fps. The scoring script checks the actual selected centre against the labelled rectangle. Two images without boxes are excluded. A low-score recovery counts only if the measured centre is inside the label.
 
@@ -45,8 +64,10 @@ For the desktop check place the ONNX Runtime 1.22.0 Java jar in DATA as `ort.jar
 ```powershell
 javac -cp DATA/ort.jar -d DATA android/app/src/main/java/com/gullyumpire/gully_umpire/BallEngine.java android/app/src/debug/java/com/gullyumpire/gully_umpire/CricketDetector.java tool/CheckCricketDetector.java
 foreach ($group in 'Bowler3', 'Bowler4', 'Bowler5', 'Bowler6') {
-    python tool/check_android_detector.py DATA --group $group
+    python tool/check_android_detector.py DATA --group $group --cache DATA/association
 }
+dart tool/benchmark_tracks.dart DATA/association
+flutter test --dart-define=REAL_CLIP=DATA/1.mp4 tool/real_replay_test.dart
 ```
 
 The generated model is ignored by Git. The Skalya snapshot has no verified reuse licence. Keep this experiment local pending rights review and check upstream terms before distribution.

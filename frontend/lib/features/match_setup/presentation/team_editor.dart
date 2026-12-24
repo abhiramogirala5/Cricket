@@ -109,7 +109,7 @@ class TeamEditor extends StatelessWidget {
             ],
             const SizedBox(height: AppSpacing.lg),
             Text(
-              'Players, in batting order',
+              'Batting order · at least 2 players',
               style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: AppSpacing.sm),

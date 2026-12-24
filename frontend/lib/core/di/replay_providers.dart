@@ -49,7 +49,7 @@ final replayLookupProvider =
   final ReplayApi? api = ref.watch(replayApiProvider);
   if (store != null) {
     final ReplayRecord? record = await store.forDelivery(deliveryId);
-    if (record != null && await store.hasFile(record.id)) {
+    if (record != null && await store.fileExists(record)) {
       return ReplayLookup(ReplayAvailability.onThisPhone, replayId: record.id);
     }
   }

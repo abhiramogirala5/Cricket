@@ -252,6 +252,16 @@ class LocalWriter extends LocalReader {
 
   Future<void> putReplayRecord(ReplayRecord record) => _replace('replay_packs', record.toRow());
 
+  /// A missing or already linked replay must never prevent manual scoring.
+  Future<void> linkPendingReplay(String id, String matchId, String deliveryId) async {
+    await executor.update(
+      'replay_packs',
+      {'delivery_id': deliveryId},
+      where: 'id = ? AND match_id = ? AND delivery_id IS NULL',
+      whereArgs: [id, matchId],
+    );
+  }
+
   Future<void> deleteReplayRecord(String id) async {
     await executor.delete('replay_packs', where: 'id = ?', whereArgs: <Object?>[id]);
   }

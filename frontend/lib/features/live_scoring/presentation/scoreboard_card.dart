@@ -51,9 +51,9 @@ class ScoreboardCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.md,
                   children: <Widget>[
                     Text(
                       board.scoreText,
@@ -62,19 +62,13 @@ class ScoreboardCard extends StatelessWidget {
                         color: Colors.white,
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.md),
-                    Flexible(
-                      child: Text(
-                        '${board.oversText} ov ${board.oversLimitText}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleSmall?.copyWith(
-                          color: Colors.white.withValues(alpha: 0.78),
-                        ),
+                    Text(
+                      '${board.oversText} ov ${board.oversLimitText}',
+                      style: text.titleSmall?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.78),
                       ),
                     ),
                     if (rate != null) ...<Widget>[
-                      const SizedBox(width: AppSpacing.sm),
                       Text(
                         'RR ${formatDecimal(rate)}',
                         style: text.bodySmall?.copyWith(

@@ -429,7 +429,7 @@ final class LiveVisionSession implements LiveSessionPort {
       final startAudio = onCameraReady;
       if (startAudio != null) unawaited(startAudio(this));
     }
-    _worker.offerFrame(
+    final accepted = _worker.offerFrame(
       yPlane: frame.yPlane,
       width: frame.width,
       height: frame.height,
@@ -437,7 +437,9 @@ final class LiveVisionSession implements LiveSessionPort {
       rotationDegrees: frame.rotationDegrees,
       timestampMs: frame.timestampMs,
     );
-    if (_inputs.trackDeliveries && !_status.sceneChanged && detector != null) {
+    // A dropped picture cannot be compared with a motion observation or
+    // retained in a replay. Save the inference slot for the next usable one.
+    if (accepted && _inputs.trackDeliveries && !_status.sceneChanged && detector != null) {
       unawaited(detector!.offer(frame));
     }
     _maybeMeasurePose(frame);

@@ -57,6 +57,7 @@ const String _reasonStumps =
 /// confidence, no result is ever stronger than the weakest measurement behind it, and when the
 /// data is not good enough the answer is "not sure" rather than a guess.
 Future<DeliveryAnalysis> interpretDelivery({
+  bool conflictingTrack = false,
   required List<BallObservation> observations,
   required List<int> detectorRunTimes,
   required List<PoseSample> poses,
@@ -76,7 +77,9 @@ Future<DeliveryAnalysis> interpretDelivery({
   final List<BallTrackPoint> trajectory = observations
       .map<BallTrackPoint>((BallObservation o) => o.toTrackPoint())
       .toList();
-  final double trackingConfidence = _trackingConfidence(observations, detectorRunTimes);
+  final double trackingConfidence = conflictingTrack
+      ? 0
+      : _trackingConfidence(observations, detectorRunTimes);
   final double poseConfidence = poses.isEmpty
       ? 0
       : meanOf(poses.map<double>((PoseSample p) => p.confidence).toList());
@@ -165,6 +168,11 @@ Future<DeliveryAnalysis> interpretDelivery({
     ];
   }
 
+  if (conflictingTrack) {
+    return finish(
+      unsure('The trackers followed different objects. Check the replay and score by hand.'),
+    );
+  }
   if (observations.length < config.minSegmentPoints ||
       trackingConfidence < config.minTrajectoryConfidence) {
     return finish(unsure(_reasonTrack));

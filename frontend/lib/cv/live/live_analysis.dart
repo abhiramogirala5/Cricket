@@ -10,6 +10,7 @@ import 'package:gully_umpire/cv/live/pitch_calibration.dart';
 import 'package:gully_umpire/cv/live/replay_codec.dart';
 import 'package:gully_umpire/cv/live/replay_meta.dart';
 import 'package:gully_umpire/cv/live/vision_protocol.dart';
+import 'package:gully_umpire/cv/pipelines/ball_observation.dart';
 import 'package:gully_umpire/cv/pipelines/delivery_context.dart';
 import 'package:gully_umpire/cv/pipelines/delivery_interpreter.dart';
 import 'package:gully_umpire/cv/pipelines/delivery_pipeline_config.dart';
@@ -20,7 +21,38 @@ import 'package:gully_umpire/domain/decisions/wicket_family.dart';
 import 'package:gully_umpire/domain/models/enums.dart';
 
 /// Version label stored with the suggestions that the live camera produced.
-const String liveModelVersion = 'live-hybrid-5';
+const String liveModelVersion = 'live-hybrid-6';
+
+/// Compare only observations paired to the very same camera frame. The
+/// optional detector can veto an inconsistent track, never certify a call.
+bool conflictingBallTracks(
+  List<BallObservation> motion,
+  List<List<num>> modelPoints,
+  double aspect,
+) {
+  if (motion.length < 3 || modelPoints.length < 3 || !aspect.isFinite || aspect <= 0) {
+    return false;
+  }
+  final byTime = {for (final point in motion) point.timestampMs: point};
+  int paired = 0, conflicts = 0;
+  for (final row in modelPoints) {
+    if (row.length != 3 ||
+        row.first is! int ||
+        !(row[1] >= 0 && row[1] <= 1 && row[2] >= 0 && row[2] <= 1)) {
+      continue;
+    }
+    final point = byTime.remove(row.first);
+    if (point == null) continue;
+    final dx = (point.x - row[1]) * aspect;
+    final dy = point.y - row[2];
+    // Leave room for blur and different box sizes on the two image scales.
+    final tolerance = 2 * point.diameter;
+    final squared = dx * dx + dy * dy;
+    paired++;
+    if (squared > tolerance * tolerance && squared > .02 * .02) conflicts++;
+  }
+  return conflicts >= 3 && conflicts * 3 >= paired * 2;
+}
 
 /// What the live analysis needs to know about the match right now.
 final class LiveInputs extends Equatable {
@@ -196,6 +228,7 @@ Future<LiveDeliveryResult> analyseLiveDelivery({
     ballDiameterM: inputs.ballKind.diameterM,
   );
   final DeliveryAnalysis analysis = await interpretDelivery(
+    conflictingTrack: conflictingBallTracks(capture.observations, modelPoints, capture.aspectRatio),
     observations: capture.observations,
     detectorRunTimes: capture.frameTimesMs,
     poses: poses,

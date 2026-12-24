@@ -1,6 +1,7 @@
 """Replay a local video through the Dart vision worker. Requires opencv-python and Dart."""
 import argparse
 import json
+import math
 import shutil
 import struct
 import subprocess
@@ -35,9 +36,14 @@ def compare(path, dart, long_sides):
                         output.write(struct.pack(">III", width, height, max(1, round(fps))))
                     if frame.shape[:2] != (height, width):
                         raise ValueError("Video changed dimensions")
-                    stamp = round(video.get(cv2.CAP_PROP_POS_MSEC))
+                    pts = video.get(cv2.CAP_PROP_POS_MSEC)
+                    if not math.isfinite(pts):
+                        raise ValueError(f"Missing presentation time at frame {index}")
+                    if index == 0:
+                        origin = pts
+                    stamp = round(pts - origin)
                     if stamp <= last:
-                        stamp = max(last + 1, round(index * 1000 / fps))
+                        raise ValueError(f"Non-increasing presentation time at frame {index}")
                     output.write(struct.pack(">I", stamp))
                     output.write(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).tobytes())
                     index += 1

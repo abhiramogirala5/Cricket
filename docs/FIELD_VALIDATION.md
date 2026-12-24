@@ -1,8 +1,10 @@
 # Gully Umpire field validation and release checklist
 
-**Development status on 23 December 2026** — Suitable for a supervised Android trial with a human scorer. Camera accuracy and reliability in real matches remain unmeasured. No held-out phone recordings with independent decisions, contact times and speeds were supplied. The live pipeline version is `live-hybrid-5`. See [current model checks](BALL_MODEL.md) for the real-video results and limitations. Treat previous audit scores as engineering opinions.
+**Development status on 24 December 2026** — Suitable for a supervised Android trial with a human scorer. Camera accuracy and reliability in real matches remain unmeasured. No held-out phone recordings with independent decisions, contact times and speeds were supplied. The live pipeline version is `live-hybrid-6`. See [current model checks](BALL_MODEL.md) for real-video results and limitations.
 
 ## Quick apartment trial
+
+If the camera misses a delivery, tap **Keep recent frames** as soon as the ball passes, while recording is still active. In the replay, use **Find ball** for gold rings. If that misses the ball, choose **Trace ball**, mark the ball on two pictures 2–12 frames apart within half a second, then tap **Track between marks**. Review the blue rings against the actual ball. Speed needs two measured line crossings and a normal-speed recording. Check it separately against a reference reading.
 
 Use the [six-delivery worksheet](apartment-trial.csv) to record your first observations. It has two rows per attempt so a missed ball still counts. Replace the sample device and wicket names as needed. Use a soft ball and start with the phone fixed behind the bowling line. The manual phone-to-batter field accepts **10 to 130 feet**. If you have less space, clear the distance, skip speed checks and concentrate on the score and replay.
 
@@ -10,7 +12,7 @@ Write the observer's answer in `truth` before looking at the app. Use 1 for a wi
 
 Use the offline Android debug build described in the [app README](../frontend/README.md). It uses local storage and skips server sign-in and sync. Keep the app installed to retain local trial data. Use the real camera in a clear area, with a stationary phone outside the path of the ball. Ask everyone in view for permission before recording.
 
-1. Turn on airplane mode. Create a short match, set the house rules, complete the toss and mark the wicket. Confirm the four corners yourself. Enter the measured phone-to-batter distance and the striker’s standing height for the first run.
+1. Turn on airplane mode. Choose **Try a practice over** and then **Create practice match**. The app saves two sample players per team locally and reuses them for future practice matches. Each innings lasts up to six legal balls or one wicket. To use your own roster or house rules, choose **Start a new match** instead. Complete the toss, mark the wicket and check all four corners. Enter the measured phone-to-batter distance if available and set the striker’s standing height.
 2. Allow camera access, then microphone access for edge review. Check the expanded preview for the microphone signal and the batter guide. Start with **Start delivery** for each attempt.
 3. Try gentle deliveries with a clear path, a wide, a bounce, a visible bat contact and a clear miss. Check the path and any audio against what two people saw. Skip dangerous deliveries. A change in direction or a sound alone cannot confirm an edge. A single camera may leave LBW inconclusive.
 4. Save the score and tap **Review** or the ball in the over strip. Open the replay, step through frames and try **Trace ball**. Return, undo and score again. Try **Auto-start after scoring** and confirm the next ball starts only when the previous review is cleared. Background the app and reopen it. Check framing again before continuing.
@@ -139,7 +141,11 @@ These are research candidates for comparison with the [local patch classifier](B
 
 ## Engineering checks
 
-On 23 December 2026, Flutter analysis reported no issues. All 1,562 Flutter checks passed with the offline trial flag, including the separate FastAPI round-trip test. The backend suite passed 529 tests on SQLite. Ruff, strict mypy on the backend app and 23 Python tool tests also passed.
+On 24 December 2026, Flutter analysis reported no issues. All 1,569 Flutter checks passed with the offline trial flag, including the separate FastAPI round-trip test. The backend suite passed 529 tests on SQLite. Ruff, strict mypy on the backend app and 23 Python tool tests also passed.
+
+The scoring tests check the keypad and review controls at 320 × 640 and 740 × 360 logical pixels. A separate test checks the camera start button at 160% text size. Additional checks cover replay cleanup after scoring, oversized files, a decimal comma in the distance field, and standby followed by an armed synthetic delivery.
+
+Standby still learns the background and updates the batter guide. It skips ball detection, path tracking and replay buffering. In two desktop runs after the build, median standby processing time in the Dart tracker fell from 0.657 to 0.530 ms per frame and from 0.714 to 0.586 ms per frame compared with commit `a2c4270`. Each run alternated the order of the two implementations over ten trials, timing 360 frames after 40 warm-up frames per trial. Inputs were the same 180 × 320 synthetic frames with noise, a moving rectangle and a moving disc. This measures the tracker alone. Phone battery use, camera frame rate and tracking accuracy remain unmeasured.
 
 ### Integration checks without recordings
 
@@ -159,6 +165,8 @@ The extra test uses a private subprocess and FastAPI's in-memory ASGI transport.
 | Two expired requests return at different times | A second token rotation was possible | One shared rotation, including a late response |
 | Server confirms the replay is already stored | Announce and complete | One announcement after checking the returned replay details |
 | Load a match's player profiles | One query per player | One SQLite join for the entire squad |
+| Server inserts a ball | Two reads of the innings delivery history | One read under the innings lock, then include the new ball when computing totals |
+| Score a ball with a pending replay | Link the replay after committing the score | Commit the score and link together in SQLite |
 
 The offline build skips account requests and sync. The Android debug APK was checked for a valid signature and copies of both local model files. The real camera, audio timing, sensor calibration, live Supabase uploads, PostgreSQL and iOS still require separate validation. Deleting a match removes replay records and cancels queued uploads. File removal is best effort after database commit. A storage failure or a transfer already in flight can leave a file behind.
 

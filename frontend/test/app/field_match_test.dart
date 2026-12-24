@@ -185,7 +185,8 @@ void main() {
     await settle();
     await waitFor(find.text('Watch the replay'));
     expect(sessions.last.inputs.trackDeliveries, isFalse);
-    expect(find.text('Camera review'), findsOneWidget);
+    expect(find.text('Camera review').hitTestable(), findsOneWidget);
+    expect(find.text('Watch the replay').hitTestable(), findsOneWidget);
     expect(find.text('Review ball path and signals'), findsOneWidget);
     await tap('4');
     final match = (await store.matches()).single;

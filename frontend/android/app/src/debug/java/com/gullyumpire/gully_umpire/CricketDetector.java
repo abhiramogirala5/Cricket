@@ -85,6 +85,30 @@ public final class CricketDetector implements BallEngine {
                 input.put(index + 2 * area, normalized(blue));
             }
         }
+        double[] first = infer(rows, cols, w, h, left, top, color);
+        // Only a saved replay can wait for a second view. Reuse the normalized
+        // tensor, leaving asymmetric letterbox padding in its original place.
+        if (color || (first.length > 0 && first[3] >= .40)) return first;
+        for (int channel = 0; channel < 3; channel++) {
+            for (int j = top; j < top + h; j++) {
+                int start = channel * area + j * cols + left;
+                for (int i = 0; i < w / 2; i++) {
+                    int a = start + i, b = start + w - 1 - i;
+                    float temp = input.get(a);
+                    input.put(a, input.get(b));
+                    input.put(b, temp);
+                }
+            }
+        }
+        double[] retry = infer(rows, cols, w, h, left, top, false);
+        if (retry.length == 0 || (first.length > 0 && retry[3] <= first[3])) return first;
+        for (int i = 0; i < retry.length; i += 4) retry[i] = 1 - retry[i];
+        return retry;
+    }
+
+    private double[] infer(int rows, int cols, int w, int h, int left, int top, boolean color)
+            throws OrtException {
+        input.rewind();
         try (OnnxTensor rgb = OnnxTensor.createTensor(env, input, new long[]{1,3,rows,cols});
              OrtSession.Result result = session.run(Collections.singletonMap("rgb", rgb))) {
             Object output = result.get(0).getValue();

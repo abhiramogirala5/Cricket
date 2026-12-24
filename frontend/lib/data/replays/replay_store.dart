@@ -52,9 +52,7 @@ final class ReplayStore {
       return known;
     }
     final Directory directory = await _resolveDirectory();
-    if (!directory.existsSync()) {
-      await directory.create(recursive: true);
-    }
+    await directory.create(recursive: true);
     _directory = directory;
     return directory;
   }
@@ -68,6 +66,10 @@ final class ReplayStore {
     String? deliveryId,
     bool alreadyUploaded = false,
   }) async {
+    // A pack that cannot fit on its own would evict the entire history, then itself.
+    if (bytes.length > maxBytes || maxPacks < 1) {
+      throw const LocalDataException('This replay is too large to keep on this phone.');
+    }
     final Directory directory = await _folder();
     final String fileName = '$id.gur';
     final File temp = File(p.join(directory.path, '$fileName.tmp'));
@@ -119,8 +121,11 @@ final class ReplayStore {
     if (record == null) {
       return false;
     }
-    return File(p.join((await _folder()).path, record.fileName)).existsSync();
+    return fileExists(record);
   }
+
+  Future<bool> fileExists(ReplayRecord record) async =>
+      File(p.join((await _folder()).path, record.fileName)).exists();
 
   /// The bytes of the replay file, or null when the record or the file is gone.
   Future<Uint8List?> read(String id) async {
@@ -129,10 +134,11 @@ final class ReplayStore {
       return null;
     }
     final File file = File(p.join((await _folder()).path, record.fileName));
-    if (!file.existsSync()) {
+    try {
+      return await file.readAsBytes();
+    } on PathNotFoundException {
       return null;
     }
-    return file.readAsBytes();
   }
 
   /// Replays of scored balls that still have to go to the server.
@@ -205,7 +211,7 @@ final class ReplayStore {
     final ReplayRecord? record = await _store.replayRecord(id);
     if (record != null) {
       final File file = File(p.join((await _folder()).path, record.fileName));
-      if (file.existsSync()) {
+      if (await file.exists()) {
         await file.delete();
       }
     }
@@ -213,6 +219,21 @@ final class ReplayStore {
       (LocalWriter writer) => writer.deleteReplayRecord(id),
       notify: false,
     );
+  }
+
+  /// Closing the scorer can race a score commit. Never remove a linked replay.
+  Future<void> discardPending(String id) async {
+    try {
+      final name = await _store.transaction<String?>((writer) async {
+        final record = await writer.replayRecord(id);
+        if (record == null || record.deliveryId != null) return null;
+        await writer.deleteReplayRecord(id);
+        return record.fileName;
+      }, notify: false);
+      if (name != null) await removeDetachedFiles([name]);
+    } on Object catch (error) {
+      AppLog.warn('Could not clear the pending replay: ${error.runtimeType}');
+    }
   }
 
   /// Applies the size and age limits.

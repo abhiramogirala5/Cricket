@@ -37,11 +37,23 @@ class CameraDistanceField extends StatelessWidget {
           controller: controller,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: <TextInputFormatter>[
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+            FilteringTextInputFormatter.deny(',', replacementString: '.'),
           ],
           decoration: InputDecoration(
             labelText: 'Distance in feet',
             suffixText: 'ft',
+            suffixIcon: controller.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear distance',
+                    onPressed: () {
+                      controller.clear();
+                      onChanged('');
+                    },
+                    icon: const Icon(Icons.clear),
+                  ),
+            errorMaxLines: 3,
             errorText: entry.problem,
           ),
           onChanged: onChanged,
@@ -51,7 +63,7 @@ class CameraDistanceField extends StatelessWidget {
           estimateSelected
               ? 'Enter a tape measurement here to replace the camera estimate.'
               : 'Use a tape measure from the phone to the batting crease. '
-                    'Leave it empty and no speed is shown.',
+                    'Under 10 ft or unsure? Leave it empty and no speed is shown.',
           style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
         ),
       ],

@@ -108,6 +108,10 @@ class LiveOverlayPainter extends CustomPainter {
     );
 
     // 5. Target Lock HUD Brackets at each corner
+    final Paint bracketPaint = Paint()
+      ..color = AppColors.pitchGreen
+      ..strokeWidth = 3.0
+      ..strokeCap = StrokeCap.square;
     for (int i = 0; i < vertices.length; i++) {
       final Offset curr = _at(vertices[i], size);
       final Offset prev = _at(vertices[(i - 1 + vertices.length) % vertices.length], size);
@@ -123,10 +127,6 @@ class LiveOverlayPainter extends CustomPainter {
         final Offset p1 = curr + dPrev * math.min(bracketLen / lenPrev, 0.45);
         final Offset p2 = curr + dNext * math.min(bracketLen / lenNext, 0.45);
 
-        final Paint bracketPaint = Paint()
-          ..color = AppColors.pitchGreen
-          ..strokeWidth = 3.0
-          ..strokeCap = StrokeCap.square;
         canvas.drawLine(curr, p1, bracketPaint);
         canvas.drawLine(curr, p2, bracketPaint);
       }
@@ -164,6 +164,7 @@ class LiveOverlayPainter extends CustomPainter {
           ..color = AppColors.pitchGreen.withValues(alpha: 0.70),
       );
       tp.paint(canvas, Offset(topCenter.dx - tp.width / 2, topCenter.dy - tp.height / 2));
+      tp.dispose();
     }
   }
 
@@ -173,6 +174,7 @@ class LiveOverlayPainter extends CustomPainter {
   }
 
   void _paintCandidates(Canvas canvas, Size size) {
+    if (candidates.isEmpty) return;
     final Paint ring = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5

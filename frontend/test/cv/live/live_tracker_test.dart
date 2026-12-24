@@ -70,6 +70,24 @@ void expectOnTheBall(LiveDeliveryCapture capture, {double tolerancePx = 1.5}) {
 LumaFrame plainDelivery(int index) => SyntheticScene.frame(index, discs: ballDiscs(index));
 
 void main() {
+  test('standby learns the scene without recording or tracking a ball', () {
+    final tracker = LiveTracker()..deliveryTrackingEnabled = false;
+    final idle = feed(tracker, 60, plainDelivery);
+    expect(idle.last.state, LiveWatchState.watching);
+    expect(idle.expand((r) => r.candidates), isEmpty);
+    expect(idle.expand((r) => r.trail), isEmpty);
+    expect(tracker.recentFrames(), isNull);
+
+    tracker.deliveryTrackingEnabled = true;
+    final armed = feed(tracker, 64, (i) => SyntheticScene.frame(i + 60, discs: ballDiscs(i)));
+    expect(armed.first.state, LiveWatchState.watching);
+    expect(captureIndexes(armed), hasLength(1));
+    final capture = armed[captureIndexes(armed).single].capture!;
+    expect(tracker.encodeReplay(capture), isNotNull);
+    tracker.deliveryTrackingEnabled = false;
+    expect(tracker.encodeReplay(capture), isNull);
+  });
+
   group('LiveTracker with a delivery', () {
     late LiveTracker tracker;
     late List<LiveFrameReport> reports;

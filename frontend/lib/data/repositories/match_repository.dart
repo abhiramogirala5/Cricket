@@ -80,7 +80,29 @@ class MatchRepository {
   // ---- Setup ------------------------------------------------------------------------------
 
   /// Creates the teams and players that are new, the match, its rules and its squads.
-  Future<MatchBundle> createMatch(NewMatchInput input) async {
+  Future<MatchBundle> createMatch(NewMatchInput input) => _createMatch(input);
+
+  /// A short local match with reusable stand-ins for camera and scoring practice.
+  Future<MatchBundle> createPracticeMatch() async {
+    if (_syncEnabled) {
+      throw const SetupException('Practice matches are available in offline mode.');
+    }
+    TeamInput side(String color) => TeamInput(
+          name: 'Practice $color',
+          players: [for (int i = 1; i <= 2; i++) RosterEntryInput(displayName: '$color $i')],
+        );
+    return _createMatch(
+      NewMatchInput(
+        matchName: 'Practice over',
+        oversPerInnings: 1,
+        teamA: side('Blue'),
+        teamB: side('Green'),
+      ),
+      practice: true,
+    );
+  }
+
+  Future<MatchBundle> _createMatch(NewMatchInput input, {bool practice = false}) async {
     final String? problem = validateNewMatch(input);
     if (problem != null) {
       throw SetupException(problem);
@@ -114,6 +136,16 @@ class MatchRepository {
       Future<List<Player>> resolvePlayers(TeamInput team) async {
         final List<Player> resolved = <Player>[];
         for (final RosterEntryInput entry in team.players) {
+          // Only reuse a stand-in created here. A real player can share the name.
+          final String practiceKey = 'practice.player.${entry.displayName}';
+          if (practice) {
+            final String? id = await writer.meta(practiceKey);
+            final Player? previous = id == null ? null : await writer.player(id);
+            if (previous != null && previous.displayName == entry.displayName) {
+              resolved.add(previous);
+              continue;
+            }
+          }
           final String? existingId = entry.existingPlayerId;
           if (existingId != null) {
             final Player? saved = await writer.player(existingId);
@@ -152,6 +184,7 @@ class MatchRepository {
               updatedAt: now,
             );
             await writer.putPlayer(created);
+            if (practice) await writer.setMeta(practiceKey, created.id);
             await _enqueue(
               writer,
               SyncEntityType.player,
@@ -390,14 +423,13 @@ class MatchRepository {
     required DeliveryDraft draft,
     List<DecisionInput> decisions = const <DecisionInput>[],
     TrajectoryInput? trajectory,
+    String? pendingReplayId,
   }) {
     return _store.transaction<Delivery>((LocalWriter writer) async {
       final Innings innings = await _requireInnings(writer, inningsId);
       final CricketMatch match = await _requireOpenMatch(writer, innings.matchId);
       final List<Delivery> existing = await writer.deliveries(inningsId);
-      final Set<String> playerIds = (await writer.matchPlayers(match.id))
-          .map<String>((MatchPlayer mp) => mp.playerId)
-          .toSet();
+      final Set<String> playerIds = await writer.matchPlayerIds(match.id);
       final DateTime now = _clock.now();
 
       final Delivery delivery = ScoreEngine.buildDelivery(
@@ -410,6 +442,9 @@ class MatchRepository {
         matchPlayerIds: playerIds,
       );
       await writer.putDelivery(delivery);
+      if (pendingReplayId != null) {
+        await writer.linkPendingReplay(pendingReplayId, match.id, delivery.id);
+      }
       await _enqueue(
           writer, SyncEntityType.delivery, SyncAction.upsert, delivery.toSyncPayload(), now,
           matchId: match.id);
@@ -448,7 +483,7 @@ class MatchRepository {
             matchId: match.id);
       }
 
-      await _refreshInningsTotals(writer, innings, <Delivery>[...existing, delivery]);
+      await _refreshInningsTotals(writer, innings, existing.followedBy([delivery]));
       return delivery;
     });
   }
@@ -472,10 +507,7 @@ class MatchRepository {
       await _enqueue(
           writer, SyncEntityType.delivery, SyncAction.voidDelivery, voided.toVoidPayload(), now,
           matchId: innings.matchId);
-      final List<Delivery> after = <Delivery>[
-        for (final Delivery d in existing) d.id == voided.id ? voided : d,
-      ];
-      await _refreshInningsTotals(writer, innings, after);
+      await _refreshInningsTotals(writer, innings, existing.where((d) => d.id != voided.id));
       return voided;
     });
   }
@@ -641,7 +673,7 @@ class MatchRepository {
   Future<void> _refreshInningsTotals(
     LocalWriter writer,
     Innings innings,
-    List<Delivery> deliveries,
+    Iterable<Delivery> deliveries,
   ) async {
     final InningsAggregate totals = ScoreEngine.aggregate(deliveries);
     await writer.putInnings(

@@ -108,19 +108,21 @@ final class CricketTrack {
     final span = b.timestampMs - a.timestampMs;
     if (span <= 0 || span > _tracker.gapMs) return;
     final between = _unmatched.keys.where((t) => t > a.timestampMs && t < b.timestampMs);
-    if (between.length != 1) return;
-    final ms = between.single;
-    if (_points.containsKey(ms)) return;
-    final f = (ms - a.timestampMs) / span;
-    final expected = a.position.lerp(b.position, f);
-    final size = a.diameter + (b.diameter - a.diameter) * f;
-    final fits = _unmatched[ms]!.where((p) {
-      if ((p.diameter / size - 1).abs() > .4) return false;
-      final delta = p.position - expected;
-      final error = math.sqrt(delta.x * delta.x * aspect * aspect + delta.y * delta.y);
-      return error <= math.max(.003, size * .65);
-    });
-    if (fits.length == 1) _points[ms] = fits.single;
+    // Recheck each observation against the two strong endpoints, never
+    // against another recovered box. A gap can contain several real frames.
+    for (final ms in between) {
+      if (_points.containsKey(ms)) continue;
+      final f = (ms - a.timestampMs) / span;
+      final expected = a.position.lerp(b.position, f);
+      final size = a.diameter + (b.diameter - a.diameter) * f;
+      final fits = _unmatched[ms]!.where((p) {
+        if ((p.diameter / size - 1).abs() > .4) return false;
+        final delta = p.position - expected;
+        final error = math.sqrt(delta.x * delta.x * aspect * aspect + delta.y * delta.y);
+        return error <= math.max(.003, size * .65);
+      });
+      if (fits.length == 1) _points[ms] = fits.single;
+    }
   }
 
   List<BallObservation> recent(int now) {

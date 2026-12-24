@@ -147,24 +147,34 @@ class UmpireSuggestionCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Row(
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
               children: <Widget>[
                 const Icon(Icons.sports, color: AppColors.pitchGreen),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'Camera review',
-                    style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                  ),
+                Text(
+                  'Camera review',
+                  style: text.titleSmall?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 StatusChip(label: headline.label, foreground: headline.fg, background: headline.bg),
-                if (analysis.isMock) ...<Widget>[
-                  const SizedBox(width: AppSpacing.xs),
-                  const SimulationBadge(),
-                ],
+                if (analysis.isMock) const SimulationBadge(),
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
+            if (onReplay != null)
+              OutlinedButton.icon(
+                onPressed: onReplay,
+                icon: const Icon(Icons.replay),
+                label: const Text('Watch the replay'),
+              ),
+            if (onReview != null)
+              FilledButton.tonalIcon(
+                onPressed: onReview,
+                icon: const Icon(Icons.timeline),
+                label: const Text('Review ball path and signals'),
+              ),
+            if (onReplay != null || onReview != null) const SizedBox(height: AppSpacing.sm),
             if (analysis.decisions.isEmpty)
               Text('No usable call. Check the replay or score by hand.', style: text.bodyMedium),
             for (final DeliveryDecision decision in analysis.decisions) ...<Widget>[
@@ -202,22 +212,9 @@ class UmpireSuggestionCard extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.sm),
             ],
-            if (onReview != null)
-              FilledButton.tonalIcon(
-                onPressed: onReview,
-                icon: const Icon(Icons.timeline),
-                label: const Text('Review ball path and signals'),
-              ),
-            if (onReplay != null)
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-                onPressed: onReplay,
-                icon: const Icon(Icons.replay),
-                label: const Text('Watch the replay'),
-              ),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
+              child: TextButton(onPressed: onDismiss, child: const Text('Discard this review')),
             ),
           ],
         ),

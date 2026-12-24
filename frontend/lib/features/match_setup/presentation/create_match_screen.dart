@@ -26,7 +26,7 @@ class CreateMatchScreen extends ConsumerStatefulWidget {
 }
 
 class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
-  static const List<int> _quickOvers = <int>[2, 5, 6, 10, 20];
+  static const List<int> _quickOvers = <int>[1, 2, 5, 6, 10, 20];
 
   final TeamDraft _teamA = TeamDraft();
   final TeamDraft _teamB = TeamDraft();
@@ -233,7 +233,7 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            'You can score the match as soon as it is created.',
+            'Next, do the toss and choose who bats first.',
             textAlign: TextAlign.center,
             style: text.bodySmall?.copyWith(color: AppColors.inkMuted),
           ),

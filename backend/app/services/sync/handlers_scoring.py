@@ -71,9 +71,7 @@ async def _load_scores(
     return scores, max_sequence
 
 
-async def _refresh_innings_totals(session: AsyncSession, innings: Innings) -> None:
-    await session.flush()
-    scores, _ = await _load_scores(session, innings.id)
+def _set_innings_totals(innings: Innings, scores: list[DeliveryScore]) -> None:
     totals = scoring.aggregate(scores)
     innings.total_runs = totals.total_runs
     innings.wickets = totals.wickets
@@ -176,7 +174,18 @@ async def upsert_delivery(ctx: SyncContext, p: DeliveryPayload) -> None:
             created_at=p.created_at or ctx.now,
         )
     )
-    await _refresh_innings_totals(session, innings)
+    # The innings is locked. Include this delivery in the same snapshot used
+    # for numbering instead of reading every score again after the insert.
+    scores.append(
+        DeliveryScore(
+            runs_bat=p.runs_bat,
+            runs_extras=p.runs_extras,
+            is_wicket=p.is_wicket,
+            is_wide=p.is_wide,
+            is_no_ball=p.is_no_ball,
+        )
+    )
+    _set_innings_totals(innings, scores)
 
 
 async def void_delivery(ctx: SyncContext, p: DeliveryVoidPayload) -> None:
@@ -202,7 +211,9 @@ async def void_delivery(ctx: SyncContext, p: DeliveryVoidPayload) -> None:
     row.is_voided = True
     row.voided_at = ctx.now
     row.void_reason = p.void_reason
-    await _refresh_innings_totals(session, innings)
+    await session.flush()
+    scores, _ = await _load_scores(session, innings.id)
+    _set_innings_totals(innings, scores)
 
 
 async def upsert_delivery_decision(ctx: SyncContext, p: DeliveryDecisionPayload) -> None:
